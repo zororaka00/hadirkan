@@ -1,0 +1,91 @@
+from datetime import UTC, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from robyn import SubRouter
+from robyn.templating import JinjaTemplate
+
+from db import many, one
+from routers.api_admin import listing
+from security.dependencies import endpoint, redirect
+from services.attendance_service import history, next_action
+from services.report_service import month_for, monthly
+
+router = SubRouter()
+templates = JinjaTemplate(str(Path(__file__).resolve().parents[1] / "templates"))
+templates.env.policies["json.dumps_kwargs"] = {"default": str, "sort_keys": True}
+render = templates.render_template
+
+
+@router.get("/")
+@endpoint(page=True)
+async def home(request, conn, user, data):
+    if not user:
+        return redirect("/login")
+    return redirect("/admin/dashboard" if user["role"] == "ADMIN" else "/attendance")
+
+
+@router.get("/login")
+@endpoint(page=True)
+async def login(request, conn, user, data):
+    return render("auth/login.html", title="Sign in")
+
+
+@router.get("/attendance")
+@endpoint("EMPLOYEE", page=True)
+async def attendance(request, conn, user, data):
+    return render(
+        "employee/attendance.html",
+        user=user,
+        title="Attendance",
+        action=await next_action(conn, user["id"], datetime.now(UTC)),
+        rows=(await history(conn, user))[:10],
+    )
+
+
+@endpoint("ADMIN", page=True)
+async def admin(request, conn, user, data):
+    page = request.url.path.rsplit("/", 1)[1]
+    org = user["organization_id"]
+    now = datetime.now(ZoneInfo(user["timezone"]))
+    context = {"user": user, "page": page, "title": page.title(), "now": now}
+    if page in ("dashboard", "devices"):
+        context["devices"] = await listing(conn, org, "devices")
+    if page in ("employees", "settings"):
+        context["shifts"] = await listing(conn, org, "shifts")
+    if page == "employees":
+        context["employees"] = await listing(conn, org, "employees")
+    if page == "dashboard":
+        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        context["metrics"] = await one(
+            conn,
+            """SELECT count(distinct user_id) FILTER(WHERE type='CHECK_IN') AS arrivals,
+            count(*) FILTER(WHERE type='CHECK_OUT') AS departures,count(*) FILTER(WHERE is_late) AS late
+            FROM attendances WHERE organization_id=%s AND recorded_at>=%s""",
+            (org, today),
+        )
+        context["rows"] = await many(
+            conn,
+            """SELECT a.id,u.name,a.type,a.late_minutes,
+            a.recorded_at AT TIME ZONE %s AS recorded_at,d.name AS device
+            FROM attendances a JOIN users u ON a.user_id=u.id JOIN devices d ON a.device_id=d.id
+            WHERE a.organization_id=%s AND a.recorded_at>=%s ORDER BY a.recorded_at DESC LIMIT 100""",
+            (user["timezone"], org, today),
+        )
+        if request.headers.get("hx-request") == "true":
+            return render("admin/activity.html", **context)
+    if page == "settings":
+        context["org"] = await one(
+            conn,
+            """SELECT telegram_bot_token_enc IS NOT NULL AS configured,
+            telegram_chat_id,telegram_notify_enabled,telegram_send_selfie FROM organizations WHERE id=%s""",
+            (org,),
+        )
+    if page == "reports":
+        context["month"] = month_for(user, request.query_params.get("month", ""))
+        context["rows"] = await monthly(conn, user, context["month"])
+    return render("admin/" + page + ".html", **context)
+
+
+for page in ("employees", "settings", "devices", "reports", "dashboard"):
+    router.get("/admin/" + page)(admin)

@@ -1,0 +1,102 @@
+'use strict';
+(() => {
+  let token = new URLSearchParams(location.search).get('t') || '';
+  history.replaceState(null, '', '/attendance');
+  const {shop, timezone} = find('#attendance').dataset;
+  const video = find('video');
+  const snap = find('#snap');
+  const hint = find('#hint');
+  const retry = find('#retry');
+  const clock = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone, dateStyle: 'medium', timeStyle: 'medium'
+  });
+  function stop() {
+    video.srcObject?.getTracks().forEach(track => track.stop());
+    video.srcObject = null;
+  }
+  function scan(message) {
+    stop();
+    token = '';
+    find('#capture').hidden = true;
+    find('#rescan').hidden = false;
+    if (message) find('#scan-text').textContent = message;
+  }
+  async function start() {
+    if (!/^[0-9]{6}$/.test(token)) return scan();
+    find('#rescan').hidden = true;
+    find('#capture').hidden = false;
+    snap.disabled = retry.hidden = true;
+    stop();
+    try {
+      if (!navigator.mediaDevices) throw new Error();
+      video.srcObject = await navigator.mediaDevices.getUserMedia({
+        video: {facingMode:'user', width:{ideal:960}, height:{ideal:960}}, audio:false
+      });
+      await video.play();
+      hint.textContent = 'Keep your face and the counter in view.';
+      snap.disabled = false;
+    } catch {
+      stop();
+      hint.textContent = 'Allow camera access in your browser and open the secure HTTPS page.';
+      retry.hidden = false;
+    }
+  }
+  function capture() {
+    if (!video.videoWidth || video.readyState < 2) throw new Error('Camera is not ready.');
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    for (const size of [960,720,480]) {
+      const scale = Math.min(1,size / Math.max(video.videoWidth,video.videoHeight));
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      ctx.drawImage(video,0,0,canvas.width,canvas.height);
+      const font = Math.max(12,Math.round(canvas.width/30));
+      ctx.fillStyle = 'rgba(8,32,27,.8)';
+      ctx.fillRect(0,canvas.height-font*3.5,canvas.width,font*3.5);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold ' + font + 'px sans-serif';
+      ctx.fillText(shop,12,canvas.height-font*2,canvas.width-24);
+      ctx.fillText(clock.format(Date.now()),12,canvas.height-font*.6,canvas.width-24);
+      for (const quality of [.84,.67,.5]) {
+        const encoded = canvas.toDataURL('image/jpeg',quality).split(',')[1];
+        if (encoded.length <= 204800) return encoded;
+      }
+    }
+    throw new Error('Could not compress this frame. Try again.');
+  }
+  snap.onclick = async () => {
+    snap.disabled = true;
+    hint.textContent = 'Saving your attendance…';
+    try {
+      const row = await send('/api/attendance/submit','POST',{token,selfie_base64:capture()});
+      token = '';
+      stop();
+      const label = row.type === 'CHECK_IN' ? 'Clocked in' : 'Clocked out';
+      const date = clock.format(new Date(row.recorded_at));
+      find('#capture').hidden = true;
+      find('#success').hidden = false;
+      find('#success h2').textContent = '✓ ' + label;
+      find('#success p').textContent = row.device + ' · ' + date;
+      find('.empty')?.remove();
+      const item = document.createElement('li');
+      item.className = 'line';
+      item.textContent = label + ' · ' + date;
+      find('#history').prepend(item);
+    } catch (error) {
+      if ([400,409,429].includes(error.status)) return scan(error.message);
+      if (error.status === 401) return location.replace('/login');
+      hint.textContent = error.message;
+      snap.disabled = false;
+    }
+  };
+  retry.onclick = start;
+  find('#manual').onsubmit = event => {
+    event.preventDefault();
+    token = event.target.elements.token.value;
+    event.target.reset();
+    start();
+  };
+  window.addEventListener('pagehide', stop);
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+  start();
+})();

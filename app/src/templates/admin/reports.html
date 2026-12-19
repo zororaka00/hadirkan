@@ -1,0 +1,11 @@
+{% extends 'admin/layout.html' %}
+{% block content %}
+<section class="panel">
+<div class="flex justify-between gap-4 flex-wrap items-end">
+<form class="flex gap-2 items-end"><label>Payroll month<input type="month" name="month" required value="{{ month }}"></label><button>Apply</button></form>
+<div class="flex gap-2">{% for fmt in ['xlsx','csv'] %}<a class="button" href="/api/admin/reports/monthly?month={{ month }}&amp;format={{ fmt }}">Export {{ fmt.upper() }}</a>{% endfor %}</div></div>
+<div class="scroll"><table><thead><tr><th>Employee</th><th>Phone</th><th>Days</th><th>Late arrivals</th><th>Late minutes</th><th>Hours</th></tr></thead><tbody>
+{% for r in rows %}<tr><td>{{ r.name }}</td><td>{{ r.phone }}</td><td>{{ r.attendance_days }}</td><td>{{ r.late_count }}</td><td>{{ r.late_minutes }}</td><td>{{ '%.2f'|format(r.worked_hours) }}</td></tr>
+{% else %}<tr><td colspan="6">No employees in this workspace.</td></tr>{% endfor %}</tbody></table></div>
+<p class="sub">Hours include completed shifts up to 16 hours, assigned to the month of clock-in. Times use {{ user.timezone }}.</p>
+</section>{% endblock %}

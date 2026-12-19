@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% block body %}
+<div class="shell">
+<aside>{{ logo() }}
+<nav>{% for route, label in [('dashboard','Overview'),('employees','Employees'),('devices','Devices'),('reports','Reports'),('settings','Settings')] %}
+<a href="/admin/{{ route }}" {% if page==route %}aria-current="page"{% endif %}>{{ label }}</a>
+{% endfor %}</nav>
+<button class="quiet" data-logout>Sign out</button>
+</aside>
+<main class="desk">
+<header class="head">
+<div><p class="eyebrow">{{ user.shop }}</p><h1>{{ 'Overview' if page=='dashboard' else title }}</h1></div>
+{% block tools %}<span class="sub">{{ now.strftime('%a, %d %b %Y') }}</span>{% endblock %}
+</header>
+{% block content %}{% endblock %}
+</main></div>
+<dialog id="credentials"><h2>Connect your counter</h2>
+<p>Save this secret now. It only appears once.</p>
+<label>Device code<input readonly name="device_code"></label>
+<label>Secret key<input readonly name="secret_key"></label>
+<button class="primary" data-refresh>Done</button></dialog>
+{% endblock %}

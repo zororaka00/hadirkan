@@ -1,0 +1,18 @@
+# Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Fast blue blink | Join SETUP-HADIRKAN and visit the setup address. If the phone prefers cellular, stay on the network without internet for setup. |
+| Solid LED followed by double blinks | Check 2.4 GHz Wi-Fi, power, credentials, DNS and outbound UDP 123. Check that a fixed address is unused and belongs to the gateway subnet. |
+| QR opens nothing | From the staff Wi-Fi open the counter's local /health page. Check AP isolation, client isolation and VLAN rules. Allow phones to reach the counter on port 80. Do not forward this port from the internet. |
+| An old sticker stopped working | Compare the printed IP with the dashboard. Reserve the address in DHCP or choose a static address outside its pool. Verify gateway, subnet mask and DNS before reprinting. |
+| Device stays offline | Check the device code, key, clock and HTTPS certificate chain. Wait a minute. A custom CA requires rebuilding the firmware. A slow pulse confirms local readiness, not server delivery. |
+| Browser asks to scan again | Reopen the sticker or local shortcut. A saved HTTPS token URL expires. An already used window cannot record another event. After many attempts wait for the next minute. |
+| Camera missing | Use the phone's normal browser over trusted HTTPS. Grant camera permission, close competing camera apps and retry. Avoid embedded QR reader browsers. See [camera requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia). |
+| Sign-in returns 403 | Match PUBLIC_ORIGIN to the external scheme, host and port. Recreate the app container after editing configuration. |
+| Photo storage fails | Check disk space, UID 10001 write permission, bucket policy, region and endpoint. Retain the old storage backend for historical photos. |
+| Telegram test fails | Save settings first, start the bot or add it to the target chat, then check chat ID and posting rights. Re-enter the token if the encryption key changed. |
+| Hours look low | Check time zone, missing checkouts, month boundary and the 16-hour pairing limit. |
+| Login screen has no styling | Run npm ci and npm run build inside app, or rebuild the image. |
+
+Before sharing diagnostics remove tokens, cookies, organization identifiers, phone numbers and photos. Never paste a complete environment file into a ticket.

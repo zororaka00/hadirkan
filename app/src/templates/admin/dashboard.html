@@ -1,0 +1,7 @@
+{% extends 'admin/layout.html' %}
+{% block content %}
+<section hx-get="/admin/dashboard" hx-trigger="every 30s" hx-swap="innerHTML">
+{% include 'admin/activity.html' %}
+</section>
+<dialog id="preview"><form method="dialog"><button>Close</button></form><img alt="Attendance selfie"></dialog>
+{% endblock %}

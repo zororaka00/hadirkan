@@ -1,0 +1,15 @@
+<div class="grid grid-cols-3 gap-2 sm:gap-4 mb-5">
+{% for label,value in [('Arrivals',metrics.arrivals),('Clock-outs',metrics.departures),('Late',metrics.late)] %}
+<div class="metric"><span>{{ label }}</span><strong>{{ value }}</strong></div>
+{% endfor %}</div>
+<section class="panel mb-5"><header class="line"><h3>Counter status</h3><a href="/admin/devices">Manage devices</a></header>
+{% for d in devices %}<div class="line"><span>{{ d.name }} · {{ d.local_ip or 'No address yet' }}</span><span class="pill {{ 'ok' if d.online else '' }}">{{ 'Online' if d.online else ('Offline' if d.is_active else 'Inactive') }}</span></div>
+{% else %}<p class="sub">Add a device to see its connection status.</p>{% endfor %}
+</section>
+<section class="panel"><h3>Today's activity</h3>
+<div class="scroll"><table><thead><tr><th>Employee</th><th>Time</th><th>Action</th><th>Counter</th><th>Selfie</th></tr></thead>
+<tbody>{% for r in rows %}<tr><td>{{ r.name }}</td><td>{{ r.recorded_at.strftime('%H:%M') }}</td>
+<td>{{ r.type.replace('_',' ').title() }} {% if r.late_minutes %}<span class="pill">{{ r.late_minutes }} min late</span>{% endif %}</td>
+<td>{{ r.device }}</td><td><button data-photo="{{ r.id }}">View</button></td></tr>
+{% else %}<tr><td colspan="5">No attendance recorded today.</td></tr>{% endfor %}</tbody></table></div>
+<p class="sub">Latest 100 entries · {{ user.timezone }}</p></section>

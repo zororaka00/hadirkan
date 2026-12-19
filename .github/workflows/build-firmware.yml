@@ -1,0 +1,29 @@
+name: Release firmware
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  counter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install platformio==6.2.0 certifi
+      - run: pio run -d firmware && python firmware/package_image.py
+      - name: Package web installer
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cd docs/flasher
+          python -c 'import json,os,pathlib; p=pathlib.Path("manifest.json"); m=json.loads(p.read_text()); m["version"]=os.environ["TAG"]; p.write_text(json.dumps(m,indent=2))'
+          sha256sum hadirkan.bin > SHA256SUMS
+          zip -r ../../web-installer.zip .
+      - name: Attach release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" docs/flasher/hadirkan.bin docs/flasher/SHA256SUMS web-installer.zip

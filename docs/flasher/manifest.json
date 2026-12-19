@@ -1,0 +1,7 @@
+{
+  "name": "Hadirkan Counter",
+  "version": "0.1.0",
+  "builds": [
+    {"chipFamily": "ESP32", "parts": [{"path": "hadirkan.bin", "offset": 0}]}
+  ]
+}

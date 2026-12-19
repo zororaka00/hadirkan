@@ -1,0 +1,26 @@
+{% extends 'admin/layout.html' %}
+{% block tools %}<button class="primary" data-open="device">+ Add device</button>{% endblock %}
+{% block content %}
+<div class="grid lg:grid-cols-2 gap-5">
+{% for d in devices %}
+<section class="panel"><header class="flex justify-between gap-2"><h3>{{ d.name }}</h3><span class="pill {{ 'ok' if d.online else '' }}">{{ 'Online' if d.online else ('Offline' if d.is_active else 'Inactive') }}</span></header>
+<p class="my-4">{{ d.device_code }} · {{ d.local_ip or 'Waiting for IP' }}</p>
+<p class="sub">Last heartbeat · {{ d.last_seen_at.astimezone(now.tzinfo).strftime('%d %b, %H:%M') if d.last_seen_at else 'Never' }}</p>
+<div class="flex flex-wrap gap-2 mt-5">
+<button class="primary" data-qr="{{ d.id }}" data-ip="{{ d.local_ip }}" data-name="{{ d.name }}" {% if not d.local_ip %}disabled{% endif %}>Print QR Sticker</button>
+<button data-open="device" data-record='{{ d|tojson }}'>Edit</button>
+<button data-rotate="{{ d.id }}">Rotate secret</button><button class="danger" data-delete="/api/admin/devices/{{ d.id }}">Delete</button></div>
+</section>
+{% else %}<section class="panel">Add a counter to generate a setup code and secret key.</section>{% endfor %}</div>
+<dialog id="device"><h2>Counter details</h2>
+<form method="post" data-api="/api/admin/devices">
+<label>Name<input name="name" required maxlength="120" placeholder="Front counter"></label>
+<label>Device code<input name="device_code" pattern="[a-zA-Z0-9_\-]+" maxlength="64" placeholder="Generate automatically"></label>
+<label>Local IP<input name="local_ip" placeholder="Use the reported LAN address"></label>
+<label class="check"><input type="checkbox" checked name="is_active"> Active</label>
+<div><button class="primary">Save device</button> <button type="button" data-close>Cancel</button></div></form></dialog>
+<dialog id="sticker" class="text-center"><h2>{{ user.shop }}</h2>
+<p>Join shop Wi-Fi and scan to clock in or out.</p>
+<img class="mx-auto" alt="Counter QR code"><strong></strong>
+<div class="mt-5"><button class="primary" data-print>Print</button> <button data-close>Close</button></div></dialog>
+{% endblock %}

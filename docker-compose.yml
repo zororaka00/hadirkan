@@ -1,0 +1,30 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: hadirkan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hadirkan_dev}
+      POSTGRES_DB: hadirkan
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hadirkan"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  app:
+    build: ./app
+    env_file: ./app/.env
+    environment:
+      LOCAL_STORAGE_DIR: /data/selfies
+    volumes:
+      - ${SELFIE_HOST_DIR:-./storage/selfies}:/data/selfies
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    restart: unless-stopped
+volumes:
+  data:

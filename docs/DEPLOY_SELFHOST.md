@@ -1,0 +1,82 @@
+# Self-hosting guide
+
+## First installation
+
+Use a private PostgreSQL 16 database, an HTTPS domain reachable from staff phones, Docker with Compose v2 and a server that can write to your chosen storage. The counter and server need accurate clocks.
+
+1. From the project root run `python app/scripts/init_env.py` once. It uses Python's standard library to create `app/.env` with fresh signing and encryption keys. Keep it private. Back it up separately from the database. Replacing the encryption key breaks access to stored Telegram tokens.
+2. The bundled database password is for development. For production, before creating the volume, generate a random URL-safe password. Set `POSTGRES_PASSWORD` in a private **root** `.env` and replace the password in `DATABASE_URL` inside **app/.env** with the same value. The database host inside Compose is `postgres`. Changing the variable later does not rotate an existing database password.
+3. Set `PUBLIC_ORIGIN=https://attendance.example.com` in **app/.env**, replacing the example domain with your real site. Use the exact scheme, hostname and port without a path. Only the local desktop demo uses HTTP on localhost.
+4. Choose storage below. Launch with `docker compose up -d --build`. The app binds to localhost port 8080 by default. The database has no host port. Set `APP_PORT` in the root environment to change the app port.
+5. Run `make migrate-up`. Without Make use `docker compose exec app python scripts/migrate.py up`. Then run **one** of the following on a private terminal.
+
+| Goal | Command |
+| --- | --- |
+| Disposable demo workspace | `make seed` or `docker compose exec app python scripts/seed.py` |
+| Real workspace and first administrator | `docker compose exec app python scripts/seed.py --owner` |
+
+The real setup prompts for the password, name, lowercase slug, owner email and IANA time zone such as `Asia/Jakarta`. The owner email must be globally unique. Repeating setup with an existing slug leaves data alone. Do not seed demo credentials in production.
+
+6. Serve the app through a reverse proxy with a valid certificate. A minimal Caddy site on the same host can use the following configuration. Replace the domain. Avoid logging query strings containing short-lived codes or request bodies containing photos.
+
+```caddyfile
+attendance.example.com {
+    request_body {
+        max_size 220KB
+    }
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Allow HTTPS from the counter to the server and keep the counter's HTTP service private. Use a trusted certificate chain supported by the firmware. Verify sign-in from a phone before printing stickers. The app keeps Secure cookies in all environments.
+
+## Private local folder
+
+For a native installation set `STORAGE_DRIVER=local` and `LOCAL_STORAGE_DIR=./storage/selfies` or an absolute directory such as `/mnt/data/hadirkan-selfies`. Run the application from `app/`. The default Docker mount is `./storage/selfies` on the host. Set `SELFIE_HOST_DIR` in the **root** environment to change it. Docker exposes that folder to the application as `/data/selfies`, overriding the native path setting.
+
+On Linux create the new host directory with UID 10001 write access. Avoid changing permissions on shared directories. On Docker Desktop grant file sharing for the selected drive if needed.
+
+```sh
+sudo install -d -m 750 -o 10001 -g 10001 /mnt/data/hadirkan-selfies
+```
+
+Set the host path before creating the containers. Verify it with `docker compose exec app test -w /data/selfies`. Never put private photos in the static folder. Object keys are under `orgs/<organization-id>/<year>/<month>/`.
+
+## Private S3 storage
+
+Set `STORAGE_DRIVER=s3`, `S3_BUCKET` and optionally `S3_KEY_PREFIX=hadirkan/selfies`. Give the app a dedicated key with read, write and delete access limited to this bucket or prefix. Keep public access disabled. Store the credentials in `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY`, or use the SDK's credential chain.
+
+| Provider | S3_ENDPOINT_URL | S3_REGION | S3_ADDRESSING_STYLE |
+| --- | --- | --- | --- |
+| [Cloudflare R2](https://developers.cloudflare.com/r2/api/s3/api/) | https://<account_id>.r2.cloudflarestorage.com | auto | auto |
+| [Backblaze B2](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api) | https://s3.<region>.backblazeb2.com | Bucket region | path |
+| AWS S3 | Leave blank | Bucket region | virtual |
+| MinIO | Your private HTTPS endpoint | Configured region | path |
+
+For R2 create a private bucket, create an object read/write API token scoped to it and use its S3 access key pair. For B2 create a private bucket, copy its S3 endpoint and create a bucket-scoped application key. Use the key ID and application key. For other S3 providers confirm signature v4 support.
+
+The default `S3_SERVE_MODE=presigned` redirects authorized admins to a temporary URL valid for `S3_PRESIGNED_EXPIRES_SEC=300` seconds. Anyone with that URL can use it during its lifetime. Use `proxy` if the bucket endpoint is only reachable from the server. Recreate the app container after changing configuration. Switching the driver affects new photos only. Keep the old directory, bucket, prefix and credentials available or migrate objects separately.
+
+## Telegram notifications
+
+1. Use [BotFather](https://t.me/BotFather) to create a bot with `/newbot`. Keep the issued token private.
+2. Start a private conversation with the bot or add it to a restricted admin group. Send the bot a command in that chat. Read the numeric `message.chat.id` through the [Bot API getUpdates method](https://core.telegram.org/bots/api#getupdates) from a trusted environment. Avoid exposing tokens in browser history or logs. If a webhook is configured, use the existing receiver.
+3. Save the token and chat ID under **Settings**. Click **Test saved settings**. Enable notifications and save again. Clear **Attach selfie** for text-only alerts.
+4. Review group membership and staff consent before enabling photo alerts. Telegram receives a separate copy and has its own retention rules. A failed notification does not undo attendance. Delivery is best effort. Never use Telegram as the only archive.
+
+## Browser installer
+
+Build with `pio run -d firmware` and then `python firmware/package_image.py` from the root using the same Python environment as PlatformIO. The script produces a merged image at offset zero, verifying all four sections. Alternatively unpack a release's installer archive. Serve the entire `docs/flasher` folder on HTTPS or run this local preview:
+
+```sh
+python -m http.server 8090 --bind 127.0.0.1 --directory docs/flasher
+```
+
+Open [the local installer](http://localhost:8090/) in a supported desktop browser. It loads [ESP Web Tools](https://esphome.github.io/esp-web-tools/) over the internet. Verify the device type and back up existing firmware before installation. Follow [the counter guide](../firmware/README.md) after flashing. The setup network has a shared default password. Provision in a controlled area.
+
+## Operations
+
+- Run `docker compose exec app python scripts/migrate.py status` to check schema state. Back up the database and images before upgrades. Rebuild and run migrations before accepting traffic.
+- From `app/`, use `python scripts/migrate.py down --steps 1` only after a backup. `down --all` removes the application schema and its records. It is intended for disposable databases.
+- Keep database access, device credentials and storage keys private. Use a documented photo retention schedule, restrict manager accounts and periodically check backups. The app does not automatically delete old photos.
+- For local development use Python 3.12, Node 22 and uv. Set DATABASE_URL to a local database, install dependencies as described in the README and run `uv run python src/main.py --log-level WARNING` from `app/`.

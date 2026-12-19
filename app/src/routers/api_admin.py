@@ -1,0 +1,278 @@
+import asyncio
+import secrets
+from datetime import time
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from psycopg import sql
+from robyn import Response, SubRouter
+
+from config import settings
+from db import many, one
+from security.auth import hasher, limit
+from security.crypto import encrypt
+from security.dependencies import Problem, endpoint, field, redirect, reply, uid
+from services.qr_service import lan_ip, sticker
+from services.report_service import export, month_for, monthly
+from services.storage_service import backend
+from services.telegram_service import deliver
+
+router = SubRouter(prefix="/api/admin")
+TABLES = {"employees": "users", "shifts": "shifts", "devices": "devices"}
+
+
+async def listing(conn, org, resource):
+    queries = {
+        "employees": """SELECT u.id,u.name,u.phone,u.shift_id,u.is_active,s.name AS shift_name
+        FROM users u LEFT JOIN shifts s ON u.shift_id=s.id WHERE u.organization_id=%s
+        AND u.role='EMPLOYEE' ORDER BY u.name""",
+        "devices": """SELECT id,name,device_code,local_ip,is_active,last_seen_at,
+        coalesce(is_active AND last_seen_at > now()-interval '3 minutes',false) AS online
+        FROM devices WHERE organization_id=%s ORDER BY name""",
+        "shifts": """SELECT id,name,start_time,end_time,late_tolerance_min FROM shifts
+        WHERE organization_id=%s ORDER BY start_time""",
+    }
+    return await many(conn, queries[resource], (org,))
+
+
+def boolean(data, key):
+    if not isinstance(data[key], bool):
+        raise Problem(400, "Use true or false.")
+    return data[key]
+
+
+async def changes(conn, org, resource, data, create):
+    fields = {}
+    if create or "name" in data:
+        fields["name"] = field(
+            data, "name", {"employees": 150, "devices": 120, "shifts": 100}[resource]
+        )
+    if resource != "shifts" and "is_active" in data:
+        fields["is_active"] = boolean(data, "is_active")
+    if resource == "employees":
+        if create:
+            fields["role"] = "EMPLOYEE"
+        if create or "phone" in data:
+            fields["phone"] = field(data, "phone", 32, r"\+?[0-9]{3,31}")
+        if "shift_id" in data:
+            shift = uid(data["shift_id"]) if data["shift_id"] else None
+            if shift and not await one(
+                conn, "SELECT id FROM shifts WHERE id=%s AND organization_id=%s", (shift, org)
+            ):
+                raise Problem(400, "Unknown shift.")
+            fields["shift_id"] = shift
+        if create or "pin" in data:
+            pin = field(data, "pin", 6, "[0-9]{6}")
+            async with limit:
+                fields["pin_hash"] = await asyncio.to_thread(hasher.hash, pin)
+            fields.update(failed_login_attempts=0, locked_until=None)
+    if resource == "devices":
+        if create:
+            fields["device_code"] = (
+                field(data, "device_code", 64, "[A-Za-z0-9_-]+")
+                if data.get("device_code")
+                else secrets.token_hex(6).upper()
+            )
+            fields["secret_key"] = secrets.token_hex(16)
+        if "local_ip" in data:
+            fields["local_ip"] = lan_ip(field(data, "local_ip", 15)) if data["local_ip"] else None
+    if resource == "shifts":
+        for key in ("start_time", "end_time"):
+            if create or key in data:
+                fields[key] = time.fromisoformat(
+                    field(data, key, 8, r"[0-9]{2}:[0-9]{2}(:[0-9]{2})?")
+                )
+        if "late_tolerance_min" in data:
+            fields["late_tolerance_min"] = int(data["late_tolerance_min"])
+            if not 0 <= fields["late_tolerance_min"] <= 1440:
+                raise Problem(400, "Tolerance must be between 0 and 1440.")
+    if not fields:
+        raise Problem(400, "No changes submitted.")
+    return fields
+
+
+@endpoint("ADMIN")
+async def records(request, conn, user, data):
+    resource = request.url.path.split("/")[3]
+    org = user["organization_id"]
+    table = sql.Identifier(TABLES[resource])
+    method = request.method
+    if method == "GET":
+        return reply(await listing(conn, org, resource))
+    async with conn.transaction():
+        if method == "POST":
+            fields = await changes(conn, org, resource, data, True)
+            fields["organization_id"] = org
+            stmt = sql.SQL("INSERT INTO {} ({}) VALUES ({}) RETURNING id").format(
+                table,
+                sql.SQL(",").join(map(sql.Identifier, fields)),
+                sql.SQL(",").join(sql.Placeholder() for _ in fields),
+            )
+            row = await one(conn, stmt, tuple(fields.values()))
+            if resource == "devices":
+                row.update(device_code=fields["device_code"], secret_key=fields["secret_key"])
+            return reply(row, 201)
+        record_id = uid(
+            request.path_params.get("id") or data.get("id") or request.query_params.get("id", "")
+        )
+        where = sql.SQL(" WHERE organization_id=%s AND id=%s")
+        if resource == "employees":
+            where += sql.SQL(" AND role='EMPLOYEE'")
+        if method == "DELETE":
+            if resource == "employees":
+                # Serialize removal with a simultaneous clock-in before checking history.
+                await one(
+                    conn,
+                    "SELECT id FROM users WHERE organization_id=%s AND id=%s AND role='EMPLOYEE' FOR UPDATE",
+                    (org, record_id),
+                )
+            if resource == "employees" and await one(
+                conn,
+                "SELECT 1 FROM attendances WHERE organization_id=%s AND user_id=%s LIMIT 1",
+                (org, record_id),
+            ):
+                raise Problem(409, "This employee has attendance history. Deactivate them instead.")
+            stmt = sql.SQL("DELETE FROM {}").format(table)
+            values = ()
+        else:
+            fields = await changes(conn, org, resource, data, False)
+            setters = [sql.SQL("{}=%s").format(sql.Identifier(k)) for k in fields]
+            if resource == "employees" and (
+                "pin_hash" in fields or fields.get("is_active") is False
+            ):
+                setters.append(sql.SQL("session_version=session_version+1"))
+            stmt = sql.SQL("UPDATE {} SET {}").format(table, sql.SQL(",").join(setters))
+            values = tuple(fields.values())
+        result = await conn.execute(stmt + where, (*values, org, record_id))
+        if not result.rowcount:
+            raise Problem(404, "Record not found.")
+        return reply({"ok": True})
+
+
+for resource in TABLES:
+    for register in (router.get, router.post, router.patch, router.delete):
+        register("/" + resource)(records)
+    for register in (router.patch, router.delete):
+        register("/" + resource + "/:id")(records)
+
+
+@router.post("/devices/:id/rotate-secret")
+@endpoint("ADMIN")
+async def rotate(request, conn, user, data):
+    row = await one(
+        conn,
+        """UPDATE devices SET secret_key=%s,last_seen_at=NULL,heartbeat_epoch=0
+        WHERE organization_id=%s AND id=%s RETURNING device_code,secret_key""",
+        (secrets.token_hex(16), user["organization_id"], uid(request.path_params["id"])),
+    )
+    if not row:
+        raise Problem(404, "Unknown device.")
+    return reply(row)
+
+
+@router.get("/devices/:id/qr.svg")
+@endpoint("ADMIN")
+async def qr(request, conn, user, data):
+    row = await one(
+        conn,
+        "SELECT local_ip FROM devices WHERE organization_id=%s AND id=%s",
+        (user["organization_id"], uid(request.path_params["id"])),
+    )
+    if not row or not row["local_ip"]:
+        raise Problem(404, "No local IP available.")
+    return Response(200, {"Content-Type": "image/svg+xml"}, sticker(row["local_ip"]))
+
+
+@router.get("/selfies/:attendance_id")
+@endpoint("ADMIN")
+async def photo(request, conn, user, data):
+    row = await one(
+        conn,
+        """SELECT selfie_storage,selfie_key,selfie_mime FROM attendances
+        WHERE id=%s AND organization_id=%s""",
+        (uid(request.path_params["attendance_id"]), user["organization_id"]),
+    )
+    if not row:
+        raise Problem(404, "Unknown attendance.")
+    store = await asyncio.to_thread(backend, row["selfie_storage"])
+    if row["selfie_storage"] == "s3" and settings().s3_serve_mode == "presigned":
+        return redirect(await store.presign(row["selfie_key"]))
+    try:
+        raw = await store.get(row["selfie_key"])
+    except FileNotFoundError as exc:
+        raise Problem(404, "Image unavailable.") from exc
+    return Response(
+        200, {"Content-Type": row["selfie_mime"], "Cache-Control": "private, max-age=3600"}, raw
+    )
+
+
+@router.get("/reports/monthly")
+@endpoint("ADMIN")
+async def report(request, conn, user, data):
+    month = month_for(user, request.query_params.get("month", ""))
+    fmt = request.query_params.get("format", "json")
+    rows = await monthly(conn, user, month)
+    if fmt == "json":
+        return reply(rows)
+    raw, mime = await asyncio.to_thread(export, rows, fmt)
+    return Response(
+        200,
+        {
+            "Content-Type": mime,
+            "Content-Disposition": f'attachment; filename="attendance-{month}.{fmt}"',
+        },
+        raw,
+    )
+
+
+@router.patch("/settings")
+@endpoint("ADMIN")
+async def update_settings(request, conn, user, data):
+    async with conn.transaction():
+        org = await one(
+            conn, "SELECT * FROM organizations WHERE id=%s FOR UPDATE", (user["organization_id"],)
+        )
+        for key, size in (("name", 150), ("timezone", 64), ("slug", 100)):
+            if key in data:
+                org[key] = field(data, key, size, "[a-z0-9-]+" if key == "slug" else None)
+        try:
+            ZoneInfo(org["timezone"])
+        except ZoneInfoNotFoundError as exc:
+            raise Problem(400, "Unknown time zone.") from exc
+        for key in ("telegram_notify_enabled", "telegram_send_selfie"):
+            if key in data:
+                org[key] = boolean(data, key)
+        if "telegram_bot_token" in data:
+            org["telegram_bot_token_enc"] = (
+                encrypt(field(data, "telegram_bot_token", 180, r"[0-9]+:[A-Za-z0-9_-]+"))
+                if data["telegram_bot_token"]
+                else None
+            )
+        if "telegram_chat_id" in data:
+            org["telegram_chat_id"] = (
+                field(data, "telegram_chat_id", 64, "-?[0-9]+")
+                if data["telegram_chat_id"]
+                else None
+            )
+        if org["telegram_notify_enabled"] and not (
+            org["telegram_bot_token_enc"] and org["telegram_chat_id"]
+        ):
+            raise Problem(400, "Save a bot token and chat ID first.")
+        await conn.execute(
+            """UPDATE organizations SET name=%(name)s,slug=%(slug)s,timezone=%(timezone)s,
+            telegram_bot_token_enc=%(telegram_bot_token_enc)s,telegram_chat_id=%(telegram_chat_id)s,
+            telegram_notify_enabled=%(telegram_notify_enabled)s,telegram_send_selfie=%(telegram_send_selfie)s
+            WHERE id=%(id)s""",
+            org,
+        )
+    return reply({"ok": True})
+
+
+@router.post("/settings/telegram/test")
+@endpoint("ADMIN")
+async def test_alert(request, conn, user, data):
+    org = await one(conn, "SELECT * FROM organizations WHERE id=%s", (user["organization_id"],))
+    if not org["telegram_bot_token_enc"] or not org["telegram_chat_id"]:
+        raise Problem(400, "Save a bot token and chat ID first.")
+    if not await deliver(org, "<b>Hadirkan</b> | Test alert received."):
+        raise Problem(502, "Delivery failed. Check the bot and chat ID.")
+    return reply({"ok": True})

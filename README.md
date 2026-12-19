@@ -1,0 +1,215 @@
+# Hadirkan
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)
+![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-blue)
+![ESP32](https://img.shields.io/badge/hardware-ESP32-orange)
+
+**Open-source attendance for small teams, designed for a five-second check-in.**
+
+Run one 30-pin ESP32 DevKit V1 at the counter. Staff use their phone browser on the existing shop Wi-Fi. There is no mobile app, no extra sensor, no Wi-Fi switching and no GPS tracking. Selfies stay on a local drive or in a private S3-compatible bucket. Telegram Bot API alerts, with or without a photo, are optional and free.
+
+## Contents
+
+- [How it works](#how-it-works)
+- [Features](#features)
+- [Requirements](#requirements)
+- [Quick start (local trial)](#quick-start-local-trial)
+- [Production deployment](#production-deployment)
+- [First-time setup in the dashboard](#first-time-setup-in-the-dashboard)
+- [Configuration](#configuration)
+- [Security and privacy](#security-and-privacy)
+- [FAQ](#faq)
+- [Development](#development)
+- [Contributing](#contributing)
+- [License](#license)
+
+## How it works
+
+GPS-only time clocks accept location data from a phone, and a fake GPS app can change that data. Hadirkan instead asks for a short-lived code issued by a device on the shop network, plus a fresh front-camera selfie. The camera page targets Android Chrome and iOS Safari.
+
+1. Scan a printed QR sticker, or open a saved counter shortcut, on the shop Wi-Fi.
+2. The board redirects the phone to the HTTPS app with a six-digit code. The code changes every 30 seconds. On the first visit, sign in and allow camera access.
+3. Tap **Clock In Now** or **Clock Out Now**. The browser adds a visible timestamp and the shop name, compresses the selfie and submits it. Look for the green receipt.
+
+```mermaid
+flowchart LR
+  LAN[Shop Wi-Fi] --> ESP[ESP32 at a fixed LAN address]
+  ESP -->|HTTP 302 with rotating code| Phone[Employee phone]
+  Phone -->|HTTPS and one-tap selfie| App[Hadirkan server]
+  App --> DB[(PostgreSQL)]
+  App --> Files[Local folder or private S3]
+  App --> Owner[Owner dashboard and reports]
+  App -. Optional .-> Alerts[Telegram bot]
+```
+
+> [!NOTE]
+> The 5–7 second goal assumes an active session, camera permission and a responsive network. Measure it on your own phones and router. The LAN check discourages GPS spoofing, but a relayed code, remote network access or a modified client can still defeat it. A selfie helps with review. It does not prove liveness.
+
+## Features
+
+- Rotating six-digit presence code from an ESP32 on your LAN.
+- One-tap clock in and out with a timestamped selfie.
+- Employee PINs, shifts and per-organization time zones.
+- Owner dashboard with monthly Excel and CSV reports.
+- Selfie storage in a local folder or a private S3-compatible bucket (Cloudflare R2, Backblaze B2, AWS S3, MinIO).
+- Optional Telegram notifications.
+- Browser-based or PlatformIO firmware flashing.
+
+## Requirements
+
+| Component | Needs |
+| --- | --- |
+| Server | Linux host or VPS with Docker and Compose v2, a public HTTPS domain and an accurate clock |
+| Database | PostgreSQL 16 (bundled in `docker-compose.yml` for the default setup) |
+| Counter | 30-pin ESP32 DevKit V1 with a USB cable, on the shop Wi-Fi at a fixed LAN address |
+| Tools | Python 3 (for the setup script) and Make (optional) |
+| Staff | A phone with Android Chrome or iOS Safari and a front camera |
+
+## Quick start (local trial)
+
+This starts the server on your own machine with demo data. It is for evaluation only. Do not use it for real staff.
+
+```sh
+git clone https://github.com/<your-account>/hadirkan.git
+cd hadirkan
+
+# Create app/.env with fresh secrets. It never overwrites an existing file.
+python app/scripts/init_env.py
+
+# Linux only: create a selfie folder writable by the app user (UID 10001).
+sudo install -d -m 750 -o 10001 -g 10001 storage/selfies
+
+docker compose up -d --build
+make migrate-up
+make seed
+```
+
+`make seed` prints a demo owner login, an employee PIN and a mock device key **once**. Keep the output private. Then open <http://localhost:8080>.
+
+Without Make, use `docker compose exec app python scripts/migrate.py up` and `docker compose exec app python scripts/seed.py`.
+
+> [!NOTE]
+> Secure cookies are always on. For a desktop trial, use a browser that accepts Secure cookies on `localhost`. Phones and the counter need the HTTPS setup below.
+
+## Production deployment
+
+Follow the full [self-hosting guide](docs/DEPLOY_SELFHOST.md). In short:
+
+1. **Create secrets.** Run `python app/scripts/init_env.py` once. Back up `app/.env` separately from the database. Replacing `APP_ENCRYPTION_KEY` breaks access to stored Telegram tokens.
+2. **Replace the development database password.** Before the first start, put a random URL-safe value in `POSTGRES_PASSWORD` in a private root `.env`. Use the same value in `DATABASE_URL` in `app/.env`.
+3. **Set the public origin.** In `app/.env`, set `PUBLIC_ORIGIN=https://attendance.example.com` with the exact scheme, host and port and no path.
+4. **Choose photo storage.** Use a local folder, or a private S3 bucket with a dedicated key scoped to that bucket. See [storage options](docs/DEPLOY_SELFHOST.md#private-local-folder).
+5. **Start and migrate.**
+
+   ```sh
+   docker compose up -d --build
+   make migrate-up
+   ```
+
+6. **Create the real workspace.** Do not run the demo seed in production. Run the following on a private terminal and answer the prompts:
+
+   ```sh
+   docker compose exec app python scripts/seed.py --owner
+   ```
+
+7. **Put a reverse proxy with a valid certificate in front.** The app only listens on `127.0.0.1:8080`, and the database has no host port. A minimal Caddy configuration:
+
+   ```caddyfile
+   attendance.example.com {
+       request_body {
+           max_size 220KB
+       }
+       reverse_proxy 127.0.0.1:8080
+   }
+   ```
+
+   Do not log query strings, which contain short-lived codes, or request bodies, which contain photos.
+8. **Verify sign-in from a phone** before you print any stickers.
+
+To upgrade, pull the latest code, run `docker compose up -d --build`, then `make migrate-up`. Back up the database and `app/.env` first.
+
+## First-time setup in the dashboard
+
+1. **Settings:** choose your time zone and shifts. To use Telegram, create a bot with [BotFather](https://t.me/BotFather), save the bot token and chat ID and send a test.
+2. **Employees:** add staff, assign shifts and give each person a unique private PIN.
+3. **Devices:** add a counter and save the one-time key. Flash the board with [PlatformIO](firmware/README.md) or the [browser installer](docs/DEPLOY_SELFHOST.md#browser-installer), then configure it. When the correct LAN IP appears, use **Print QR Sticker**.
+4. **Reports:** choose a month and download Excel or CSV. Review incomplete shifts before using totals for payroll.
+
+## Configuration
+
+Settings live in `app/.env`. Copy [`app/.env.example`](app/.env.example) or generate the file with `init_env.py`.
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string. The Compose host is `postgres`. |
+| `JWT_SECRET`, `APP_ENCRYPTION_KEY` | Generated by `init_env.py`. Keep them private and stable. |
+| `PUBLIC_ORIGIN` | Exact public HTTPS origin of the app. |
+| `STORAGE_DRIVER` | `local` or `s3`. |
+| `LOCAL_STORAGE_DIR` | Selfie folder for local storage. Docker mounts the host folder at `/data/selfies`. |
+| `S3_*` | Endpoint, bucket, key prefix, credentials and serve mode for S3 storage. |
+| `EMPLOYEE_SESSION_DAYS`, `ADMIN_SESSION_DAYS` | Session lifetimes. |
+
+Variables read by Compose from a root `.env`: `POSTGRES_PASSWORD`, `APP_PORT` (default `8080`) and `SELFIE_HOST_DIR` (default `./storage/selfies`).
+
+## Security and privacy
+
+- Never commit `.env` files, device keys, bot tokens or storage credentials. `.gitignore` already excludes `.env` files and `storage/`.
+- Never expose the counter's HTTP service to the public internet. Allow only your staff network to reach it on TCP port 80.
+- Use HTTPS with a trusted certificate chain, a dedicated staff Wi-Fi and a bucket with public access disabled.
+- Selfies are personal data. Tell staff what you collect, set a retention period and follow the privacy rules that apply to you.
+- Set the database password before first start. Changing the variable later does not rotate the password of an existing database.
+- Report vulnerabilities privately to the maintainer. Do not open a public issue with exploit details.
+
+## FAQ
+
+**Do I need to change my router?** Staff phones must reach the board on TCP port 80. Guest Wi-Fi often blocks device-to-device traffic. A dedicated staff network with a narrow allow rule is better than broad guest access.
+
+**Can I use DHCP?** Yes. Reserve the address, or set a static IP outside the DHCP pool. Reprint stickers if the address changes.
+
+**What happens during an outage?** The board remembers its setup and retries Wi-Fi, and it waits for time sync after a reboot. The server must be reachable for a submission to succeed. There is no offline queue.
+
+**Can someone clock in for a friend?** The PIN, live camera interface, server timestamp and optional manager review discourage it. The server cannot independently establish who held the phone.
+
+**Where are photos kept?** In a folder you choose or in private S3-compatible storage. Grant the app user write access to the folder and restrict bucket permissions. When you change drivers, keep the old storage settings available. Telegram is only an optional notification channel.
+
+More help: [troubleshooting](docs/TROUBLESHOOTING.md).
+
+## Development
+
+Documentation: [architecture and API](docs/ARCHITECTURE.md), [deployment](docs/DEPLOY_SELFHOST.md), [counter setup](firmware/README.md) and [troubleshooting](docs/TROUBLESHOOTING.md).
+
+Requires Python 3.12–3.13, [uv](https://docs.astral.sh/uv/) and Node.js.
+
+```sh
+cd app
+uv sync --locked
+npm ci --ignore-scripts
+npm run build
+uv run ruff check .
+uv run pytest
+node --test tests/camera.test.mjs
+```
+
+Or run `make test` from the project root. Set `TEST_DATABASE_URL` to a **disposable** PostgreSQL 16 database to include the migration and application tests.
+
+```text
+app/        Python web app, SQL migrations, scripts and tests
+firmware/   ESP32 firmware (PlatformIO)
+docs/       Architecture, deployment, troubleshooting and the browser flasher
+```
+
+## Contributing
+
+Contributions are welcome. Code, tests, issues and documentation use English. Open a focused pull request with:
+
+- tests for the change;
+- paired up and down migrations for any schema change;
+- screenshots for UI work;
+- no photos, credentials or real staff data in examples.
+
+Open an issue first for large changes.
+
+## License
+
+Hadirkan's original source is released under the [MIT License](LICENSE). Dependencies keep their own licenses. See the [third-party notices](THIRD_PARTY.md).

@@ -1,0 +1,25 @@
+[project]
+name = "hadirkan"
+version = "0.1.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "robyn>=0.88,<0.89", "psycopg[binary,pool]>=3.2,<4", "jinja2>=3.1",
+  "pyjwt>=2.10,<3", "argon2-cffi>=23", "cryptography>=44", "boto3>=1.36,<2",
+  "openpyxl>=3.1", "httpx>=0.28,<1", "segno>=1.6", "pydantic-settings>=2.7,<3",
+  "tzdata", "pillow>=11.2", "python-dotenv>=1"
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.25", "ruff>=0.11"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = [".", "src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+
