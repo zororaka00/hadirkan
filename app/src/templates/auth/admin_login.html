@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% block body %}
+<main class="login">
+<section class="intro admin-intro">
+{{ logo() }}
+<div>
+<svg class="overview" width="132" height="96" viewBox="0 0 132 96" fill="none" aria-hidden="true">
+<rect x="2" y="2" width="128" height="92" rx="14" stroke="currentColor" stroke-width="4"/>
+<path d="M4 24H128M38 26V92" stroke="currentColor" stroke-width="4"/>
+<path d="M58 73V61M81 73V43M104 73V52" stroke="currentColor" stroke-width="12" stroke-linecap="round"/>
+</svg>
+<h1>Your team.<br>Today’s shifts.</h1>
+<p>Review arrivals, manage devices and download monthly reports.</p>
+</div>
+<small>Workspace administration</small>
+</section>
+<section class="entry">
+<div class="w-full max-w-sm mx-auto">
+<p class="eyebrow">Management portal</p>
+<h2>Admin sign-in</h2><p class="sub">Use your administrator email and password.</p>
+<form method="post" data-api="/api/auth/admin/login">
+<label>Email address<input type="email" autocomplete="username" name="email" required></label>
+<label>Password<input type="password" autocomplete="current-password" name="password" required></label>
+<button class="primary">Sign in as admin <span aria-hidden="true">→</span></button>
+</form>
+<a class="alternate" href="/login">Employee sign-in</a>
+</div></section></main>
+{% endblock %}

@@ -43,10 +43,16 @@ dialog input[readonly] {margin-bottom:14px;font-family:monospace}
 .clockart span {width:86%;aspect-ratio:1;border-radius:100%;background:#18483c;display:grid;place-items:center}
 .clockart span:after {content:'';display:block;width:54%;height:28%;border:solid var(--lime);border-width:0 0 8px 8px;transform:translateY(-4px) rotate(-45deg)}
 .entry h2 {font-size:2.35rem;margin-bottom:8px}
-.tabs {display:flex;background:#eff3ee;border-radius:14px;padding:5px;margin:32px 0 24px}
-.tabs button {flex:1;background:transparent}
-.tabs .chosen {background:white;box-shadow:0 2px 6px #163d3414}
+.admin-intro {background:radial-gradient(ellipse at top right,#285e60,transparent 65%),#102f39}
+.admin-intro svg.overview {color:var(--lime);margin:32px 0}
+.entry .alternate {display:inline-block;margin-top:24px;font-size:.92rem}
+.entry .alternate:hover {text-decoration:underline}
 .entry .primary,#snap {padding:15px 22px;margin-top:6px;font-size:1.05rem}
+.setup .entry {padding:clamp(24px,4vw,60px)}
+.setup .intro .eyebrow {color:var(--lime);margin-bottom:18px;font-size:.8rem}
+.setup .entry,.setup form > *,.pair > * {min-width:0}
+.pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+@media(max-width:540px){.pair {grid-template-columns:1fr}}
 .phone {max-width:500px;padding:20px;margin:auto}
 .preview {position:relative;background:#183932;border-radius:24px;overflow:hidden}
 .preview video {object-fit:cover;width:100%;height:clamp(220px,44svh,460px);transform:scaleX(-1)}

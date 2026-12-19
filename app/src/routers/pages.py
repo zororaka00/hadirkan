@@ -1,10 +1,11 @@
 from datetime import UTC, datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, available_timezones
 
 from robyn import SubRouter
 from robyn.templating import JinjaTemplate
 
+from config import settings
 from db import many, one
 from routers.api_admin import listing
 from security.dependencies import endpoint, redirect
@@ -20,15 +21,36 @@ render = templates.render_template
 @router.get("/")
 @endpoint(page=True)
 async def home(request, conn, user, data):
-    if not user:
-        return redirect("/login")
-    return redirect("/admin/dashboard" if user["role"] == "ADMIN" else "/attendance")
+    if user:
+        return redirect("/admin/dashboard" if user["role"] == "ADMIN" else "/attendance")
+    return redirect("/login")
+
+
+@router.get("/setup")
+@endpoint(page=True)
+async def setup(request, conn, user, data):
+    return render(
+        "auth/setup.html",
+        title="Create a workspace",
+        zones=sorted(available_timezones()),
+        token_required=bool(settings().setup_token),
+    )
 
 
 @router.get("/login")
 @endpoint(page=True)
 async def login(request, conn, user, data):
-    return render("auth/login.html", title="Sign in")
+    if user and user["role"] == "EMPLOYEE":
+        return redirect("/attendance")
+    return render("auth/login.html", title="Employee sign-in")
+
+
+@router.get("/admin/login")
+@endpoint(page=True)
+async def admin_login(request, conn, user, data):
+    if user and user["role"] == "ADMIN":
+        return redirect("/admin/dashboard")
+    return render("auth/admin_login.html", title="Admin sign-in")
 
 
 @router.get("/attendance")

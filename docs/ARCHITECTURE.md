@@ -1,6 +1,6 @@
 # Architecture and API
 
-One Robyn process serves Jinja2 pages and JSON endpoints. HTMX refreshes dashboard activity, Alpine.js manages sign-in tabs and plain JavaScript runs the camera. Tailwind CSS is compiled at build time. Application pages only load local assets.
+One Robyn process serves Jinja2 pages and JSON endpoints. HTMX refreshes dashboard activity. Separate Jinja templates serve employee and admin sign-in. Plain JavaScript verifies the session and runs the camera. Tailwind CSS is compiled at build time. Application pages only load local assets.
 
 ## Trust boundaries
 
@@ -13,12 +13,20 @@ One Robyn process serves Jinja2 pages and JSON endpoints. HTMX refreshes dashboa
 - Passwords and PINs use Argon2. Five failed logins lock an account for 15 minutes. The [session cookie](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html) is Secure, HttpOnly, host-only and SameSite=Lax. Employee sessions refresh for 90 days on success, admin sessions last seven days. Logout, PIN reset and deactivation invalidate prior sessions. Changes from browser origins other than PUBLIC_ORIGIN are rejected.
 - The application derives the organization from the signed-in user. Composite foreign keys reject cross-tenant assignment. The database stores device keys for verification, so limit administrator and backup access. Telegram bot credentials use Fernet and never return to the browser.
 
+## Setup and sign-in
+
+After migrations, pages redirect to `/setup` if there is no administrator. The server checks the optional setup token, validates workspace details and creates the owner in a single transaction. The [PostgreSQL transaction advisory lock](https://www.postgresql.org/docs/current/explicit-locking.html#ADVISORY-LOCKS) serializes this check with other setup requests, CLI provisioning and migrations. Disabled administrators still count. The web wizard closes as soon as the first administrator exists.
+
+Employees use `/login`. A redirect from `/attendance?t=012345` preserves the six-digit code through sign-in. Administrators use `/admin/login` and can return only to a known admin page. Both pages check the current session on the server before navigating. The [Secure, HttpOnly cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) always uses the `__Host-` prefix and path `/`. The script never reads the cookie.
+
 ## HTTP contract
 
 Send JSON with Content-Type application/json. All timestamps are server-derived. Preserve cookies between requests. Errors contain an English `error` string.
 
 | Route | Method | Input or result |
 | --- | --- | --- |
+| /api/setup | POST | name, slug, timezone, email, password, confirm_password and setup_token when configured. Returns 201 and a session, or 404 once closed |
+| /api/auth/session | GET | Current role, or 401 if the session is missing or expired |
 | /api/auth/admin/login | POST | email, password |
 | /api/auth/employee/login | POST | slug, phone, pin as a six-digit string |
 | /api/auth/logout | POST | Invalidate sessions |

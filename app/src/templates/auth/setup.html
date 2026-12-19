@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% block body %}
+<main class="login setup">
+<section class="intro">
+{{ logo() }}
+<div>
+<p class="eyebrow">First-time setup</p>
+<h1>Set up your<br>workspace.</h1>
+<p>You’ll use your email to manage the team. Employees use the workspace slug and their own PIN.</p>
+</div>
+<small>This page closes after the first administrator is created.</small>
+</section>
+<section class="entry">
+<div class="w-full max-w-lg mx-auto">
+<p class="eyebrow">Hadirkan setup</p>
+<h2>Create a workspace</h2>
+<p class="sub">You’ll be signed in as the first administrator.</p>
+<form method="post" data-api="/api/setup">
+<div class="pair">
+<label>Workspace name<input name="name" placeholder="Main Street Cafe" autocomplete="organization" maxlength="150" required></label>
+<label>Workspace slug<input name="slug" placeholder="main-street" autocapitalize="none" spellcheck="false" pattern="[a-z0-9\-]{1,100}" maxlength="100" title="Use lowercase letters, numbers and hyphens." required></label>
+</div>
+<label>Time zone<select name="timezone" required>
+{% for zone in zones %}<option value="{{ zone }}"{% if zone == 'Asia/Jakarta' %} selected{% endif %}>{{ zone }}</option>{% endfor %}
+</select></label>
+<label>Owner email<input name="email" type="email" autocomplete="username" maxlength="255" required></label>
+<div class="pair">
+<label>Password<input name="password" type="password" minlength="12" maxlength="256" placeholder="At least 12 characters" autocomplete="new-password" required></label>
+<label>Confirm password<input name="confirm_password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></label>
+</div>
+{% if token_required %}
+<label>Setup token<input name="setup_token" type="password" autocomplete="off" required></label>
+{% endif %}
+<button class="primary">Create workspace <span aria-hidden="true">→</span></button>
+</form>
+<p id="setup-complete" class="panel mt-5" hidden>Workspace created. <a href="/admin/login">Go to admin sign-in</a></p>
+</div>
+</section>
+</main>
+{% endblock %}

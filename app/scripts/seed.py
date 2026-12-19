@@ -2,17 +2,16 @@
 
 import argparse
 import os
-import re
 import secrets
+import sys
 from getpass import getpass
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import psycopg
-from argon2 import PasswordHasher
 from dotenv import load_dotenv
 
-hasher = PasswordHasher()
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from services.setup_service import PROVISION_LOCK, create_workspace, hasher, workspace_details
 
 
 def seed(
@@ -25,41 +24,28 @@ def seed(
     email="admin@example.test",
     timezone="UTC",
 ):
-    ZoneInfo(timezone)
-    if not name.strip() or not re.fullmatch("[a-z0-9-]{1,100}", slug):
-        raise ValueError("Provide a name and a lowercase slug using letters, numbers or hyphens")
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+", email):
-        raise ValueError("Provide a valid owner email")
-    if len(password) < 12:
-        raise ValueError("Use at least 12 characters")
+    details = workspace_details(name, slug, email, password, timezone)
     with conn.transaction():
-        org = conn.execute(
-            """INSERT INTO organizations(name,slug,timezone) VALUES(%s,%s,%s)
-            ON CONFLICT (slug) DO NOTHING RETURNING id""",
-            (name, slug, timezone),
-        ).fetchone()
-        if not org:
+        conn.execute(PROVISION_LOCK)
+        owner = create_workspace(conn, details).fetchone()
+        if not owner:
             return False
-        conn.execute(
-            """INSERT INTO users(organization_id,role,name,email,phone,password_hash)
-                       VALUES(%s,'ADMIN','Workspace owner',%s,'admin',%s)""",
-            (org[0], email, hasher.hash(password)),
-        )
+        org_id = owner[0]
         if pin is not None:
             shift = conn.execute(
                 """INSERT INTO shifts(organization_id,name,start_time,end_time)
                 VALUES(%s,'Day','08:00','16:00'),(%s,'Night','22:00','06:00') RETURNING id""",
-                (org[0], org[0]),
+                (org_id, org_id),
             ).fetchone()[0]
             conn.execute(
                 """INSERT INTO users(organization_id,shift_id,role,name,phone,pin_hash)
                 VALUES(%s,%s,'EMPLOYEE','Alex Rivera','5550100',%s)""",
-                (org[0], shift, hasher.hash(pin)),
+                (org_id, shift, hasher.hash(pin)),
             )
             conn.execute(
                 """INSERT INTO devices(organization_id,name,device_code,secret_key,local_ip)
                 VALUES(%s,'Front counter','DEMO-01',%s,'192.168.1.250')""",
-                (org[0], key),
+                (org_id, key),
             )
         return True
 

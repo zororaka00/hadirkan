@@ -8,23 +8,16 @@
 <p>Join the shop Wi-Fi, scan the counter sticker and take a quick selfie.</p></div>
 <small>Attendance without GPS tracking</small>
 </section>
-<section class="entry" x-data="{ admin: window.adminLogin }">
+<section class="entry">
 <div class="w-full max-w-sm mx-auto">
-<h2>Welcome back</h2><p class="sub">Sign in to your workspace.</p>
-<div class="tabs">
-<button @click="admin=false" :class="!admin && 'chosen'" :aria-pressed="!admin">Employee</button>
-<button @click="admin=true" :class="admin && 'chosen'" :aria-pressed="admin">Admin</button>
-</div>
-<form method="post" x-show="!admin" data-api="/api/auth/employee/login">
-<label>Workspace slug<input name="slug" placeholder="main-street" autocapitalize="none" required></label>
+<p class="eyebrow">Employee sign-in</p>
+<h2>Welcome back</h2><p class="sub">Use the workspace and PIN your manager gave you.</p>
+<form method="post" data-api="/api/auth/employee/login">
+<label>Workspace slug<input name="slug" placeholder="main-street" autocapitalize="none" maxlength="100" required></label>
 <label>Phone number<input type="tel" name="phone" placeholder="Your phone number" autocomplete="tel" required></label>
 <label>6-digit PIN<input type="password" inputmode="numeric" pattern="[0-9]{6}" name="pin" maxlength="6" autocomplete="current-password" placeholder="••••••" required></label>
 <button class="primary">Sign in <span aria-hidden="true">→</span></button>
 </form>
-<form method="post" x-cloak x-show="admin" data-api="/api/auth/admin/login">
-<label>Email address<input type="email" autocomplete="username" name="email" required></label>
-<label>Password<input type="password" autocomplete="current-password" name="password" required></label>
-<button class="primary">Sign in as admin</button>
-</form>
+<a class="alternate" href="/admin/login">Admin sign-in</a>
 </div></section></main>
 {% endblock %}

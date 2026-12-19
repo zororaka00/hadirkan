@@ -1,21 +1,15 @@
 """Exercise real routes against disposable tenant data in a separate schema."""
 
 import base64
-import os
 import time
 from datetime import datetime
 from datetime import time as wall
 from io import BytesIO
-from uuid import uuid4
 
-import psycopg
+import httpx
 import pytest
-from cryptography.fernet import Fernet
 from PIL import Image
-from psycopg import sql
-from psycopg.conninfo import make_conninfo
 
-from scripts.migrate import migrate
 from scripts.seed import seed
 from security.totp import heartbeat_signature, token_for_window
 from services.attendance_service import lateness
@@ -28,46 +22,11 @@ API = "/api/admin/"
 
 
 @pytest.fixture
-def portal(tmp_path, monkeypatch):
-    if not os.getenv("TEST_DATABASE_URL"):
-        pytest.skip("Set TEST_DATABASE_URL to a disposable database")
-    from robyn.testing import TestClient
-
-    import db
-    from config import settings
-    from main import app
-
-    schema = "test_" + uuid4().hex
-    dsn = os.environ["TEST_DATABASE_URL"]
-    with psycopg.connect(dsn, autocommit=True) as conn:
-        conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
-        conn.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
-        try:
-            migrate(conn, "up")
-            seed(conn, ADMIN["password"], EMP["pin"], DEVICE_KEY)
-            seed(conn, ADMIN["password"], None, None, slug="second", email="second@example.test")
-            monkeypatch.setenv(
-                "DATABASE_URL", make_conninfo(dsn, options="-csearch_path=" + schema)
-            )
-            monkeypatch.setenv("JWT_SECRET", "t" * 48)
-            monkeypatch.setenv("APP_ENCRYPTION_KEY", Fernet.generate_key().decode())
-            monkeypatch.setenv("LOCAL_STORAGE_DIR", str(tmp_path))
-            monkeypatch.setenv("STORAGE_DRIVER", "local")
-            from services.storage_service import backend
-
-            backend.cache_clear()
-            settings.cache_clear()
-            client = TestClient(app)
-            client._loop.run_until_complete(db.start())
-            try:
-                yield client, conn
-            finally:
-                client._loop.run_until_complete(db.stop())
-                client._loop.close()
-                settings.cache_clear()
-                backend.cache_clear()
-        finally:
-            conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+def portal(empty_portal):
+    client, conn = empty_portal
+    seed(conn, ADMIN["password"], EMP["pin"], DEVICE_KEY)
+    seed(conn, ADMIN["password"], None, None, slug="second", email="second@example.test")
+    return client, conn
 
 
 def login(client, data):
@@ -95,6 +54,112 @@ def test_pages_and_roles(portal):
         )
     assert c.post("/api/auth/logout", headers=employee).ok
     assert c.get("/api/attendance/me", headers=employee).status_code == 401
+
+
+def test_separate_login_pages(portal):
+    client, _ = portal
+    assert client.get("/").headers.get("location") == "/login"
+    employee_form = client.get("/login").text
+    admin_form = client.get("/admin/login").text
+    assert (
+        "/api/auth/employee/login" in employee_form and "/api/auth/admin/login" not in employee_form
+    )
+    assert "/api/auth/admin/login" in admin_form and "/api/auth/employee/login" not in admin_form
+    assert 'name="password"' not in employee_form and 'name="pin"' not in admin_form
+    assert (
+        client.get("/admin/reports").headers.get("location")
+        == "/admin/login?next=%2Fadmin%2Freports"
+    )
+    attendance = client.get("/attendance", query_params={"t": "012345"})
+    assert attendance.headers.get("location") == "/login?next=%2Fattendance%3Ft%3D012345"
+    assert (
+        client.get("/attendance", query_params={"t": "bad"}).headers.get("location")
+        == "/login?next=%2Fattendance"
+    )
+    employee = login(client, EMP)
+    for page in ["/", "/login"]:
+        assert client.get(page, headers=employee).headers.get("location") == "/attendance"
+    assert (
+        client.get("/attendance", headers=employee, query_params={"t": "012345"}).status_code == 200
+    )
+    assert client.get("/api/auth/session", headers=employee).json() == {"role": "EMPLOYEE"}
+    admin = login(client, ADMIN)
+    for page in ["/", "/admin/login"]:
+        assert client.get(page, headers=admin).headers.get("location") == "/admin/dashboard"
+    assert client.get("/admin/dashboard", headers=admin).status_code == 200
+    assert client.post("/api/auth/logout", headers=admin).status_code == 200
+    assert client.get("/api/auth/session", headers=admin).status_code == 401
+
+
+def test_login_origin_and_role_boundaries(portal):
+    client, conn = portal
+    path = "/api/auth/admin/login"
+    denied = client.post(path, json_data=ADMIN, headers={"Origin": "https://attendance.test:9090"})
+    assert denied.status_code == 403 and denied.json()["error"] == "Unexpected request origin."
+    assert not denied.headers.get("set-cookie")
+    # Even matching credentials in the other role's columns cannot cross the role boundary.
+    conn.execute(
+        "UPDATE users SET email='worker@example.test',password_hash=(SELECT password_hash FROM users WHERE email='admin@example.test') WHERE role='EMPLOYEE'"
+    )
+    conn.execute(
+        "UPDATE users SET pin_hash=(SELECT pin_hash FROM users WHERE role='EMPLOYEE') WHERE role='ADMIN'"
+    )
+    failures = [
+        client.post(path, json_data=EMP),
+        client.post("/api/auth/employee/login", json_data=ADMIN),
+        client.post(path, json_data={**ADMIN, "email": "worker@example.test"}),
+        client.post("/api/auth/employee/login", json_data={**EMP, "phone": "admin"}),
+    ]
+    for _ in range(5):
+        failures.append(client.post(path, json_data={**ADMIN, "password": "invalid"}))
+    failures.append(client.post(path, json_data=ADMIN))
+    assert all(r.status_code == 401 and not r.headers.get("set-cookie") for r in failures)
+    assert len({r.json()["error"] for r in failures}) == 1
+    assert conn.execute("""SELECT locked_until BETWEEN now()+interval '14 minutes'
+        AND now()+interval '15 minutes' FROM users WHERE email='admin@example.test'""").fetchone()[
+        0
+    ]
+
+
+@pytest.mark.parametrize(
+    "origin", ["https://attendance.test", "http://counter.test", "http://localhost:8080"]
+)
+def test_secure_cookie_and_dashboard(portal, monkeypatch, origin):
+    from config import settings
+
+    client, _ = portal
+    monkeypatch.setattr(settings(), "public_origin", origin)
+    result = client.post("/api/auth/admin/login", json_data=ADMIN, headers={"Origin": origin})
+    assert result.status_code == 200 and result.json() == {"role": "ADMIN"}
+    cookie = result.headers.get("set-cookie")
+    assert cookie.startswith("__Host-hadirkan=") and "Domain=" not in cookie
+    assert {"Path=/", "HttpOnly", "Secure", "SameSite=Lax", "Max-Age=604800"} <= set(
+        cookie.split("; ")
+    )
+    # Reproduce a client withholding the Secure cookie on plain HTTP outside localhost.
+    jar = httpx.Cookies()
+    jar.extract_cookies(
+        httpx.Response(
+            200,
+            headers={"Set-Cookie": cookie},
+            request=httpx.Request("POST", origin + "/api/auth/admin/login"),
+        )
+    )
+    probe = httpx.Request("GET", origin + "/api/auth/session")
+    jar.set_cookie_header(probe)
+    if origin == "http://counter.test":
+        assert "cookie" not in probe.headers
+        assert client.get("/api/auth/session").status_code == 401
+        assert (
+            client.get("/admin/dashboard").headers.get("location")
+            == "/admin/login?next=%2Fadmin%2Fdashboard"
+        )
+    if origin.startswith("https://"):
+        assert probe.headers["cookie"] == cookie.split(";")[0]
+    session = {"Cookie": cookie.split(";")[0]}
+    check = client.get("/api/auth/session", headers=session)
+    assert check.json() == {"role": "ADMIN"} and check.headers.get("cache-control") == "no-store"
+    assert client.get("/admin/dashboard", headers=session).status_code == 200
 
 
 def test_attendance(portal):

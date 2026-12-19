@@ -6,19 +6,33 @@ from security.dependencies import Problem, endpoint, field, reply
 router = SubRouter(prefix="/api/auth")
 
 
+INVALID_LOGIN = "Check your details. Five failures lock sign-in for 15 minutes."
+
+
 @endpoint()
 async def authenticate(request, conn, user, data):
     admin = request.url.path.endswith("/admin/login")
     keys = ("email", "password") if admin else ("slug", "phone", "pin")
-    credentials = {k: field(data, k, 256, strip=k != "password") for k in keys}
+    try:
+        credentials = {k: field(data, k, 256, strip=k != "password") for k in keys}
+    except Problem as exc:
+        raise Problem(401, INVALID_LOGIN) from exc
     account = await login(conn, credentials, admin)
     if not account:
-        raise Problem(401, "Check your details. Five failures lock sign-in for 15 minutes.")
+        raise Problem(401, INVALID_LOGIN)
     return reply({"role": account["role"]}, **{"Set-Cookie": session_cookie(account)})
 
 
 router.post("/admin/login")(authenticate)
 router.post("/employee/login")(authenticate)
+
+
+@router.get("/session")
+@endpoint()
+async def session(request, conn, user, data):
+    if not user:
+        raise Problem(401, "Please sign in again.")
+    return reply({"role": user["role"]})
 
 
 @router.post("/logout")

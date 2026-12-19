@@ -9,6 +9,10 @@
 | Device stays offline | Check the device code, key, clock and HTTPS certificate chain. Wait a minute. A custom CA requires rebuilding the firmware. A slow pulse confirms local readiness, not server delivery. |
 | Browser asks to scan again | Reopen the sticker or local shortcut. A saved HTTPS token URL expires. An already used window cannot record another event. After many attempts wait for the next minute. |
 | Camera missing | Use the phone's normal browser over trusted HTTPS. Grant camera permission, close competing camera apps and retry. Avoid embedded QR reader browsers. See [camera requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia). |
+| Site asks for migrations | Run `make migrate-up` before setup. Check the database connection and applied versions if the message persists. |
+| Setup is closed | An administrator already exists. Use `/admin/login` instead. Employees use `/login`. |
+| Setup asks for a token | Use the value configured in `app/.env`. Keep it private and out of URLs. |
+| Browser rejected the session cookie | Use HTTPS or a local browser at `http://localhost` with the configured port. Allow first-party cookies. A plain HTTP LAN address cannot carry this Secure session. |
 | Sign-in returns 403 | Match PUBLIC_ORIGIN to the external scheme, host and port. Recreate the app container after editing configuration. |
 | Photo storage fails | Check disk space, UID 10001 write permission, bucket policy, region and endpoint. Retain the old storage backend for historical photos. |
 | Telegram test fails | Save settings first, start the bot or add it to the target chat, then check chat ID and posting rights. Re-enter the token if the encryption key changed. |

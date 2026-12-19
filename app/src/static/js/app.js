@@ -1,8 +1,8 @@
 'use strict';
 const find = selector => document.querySelector(selector);
-window.pendingDestination = new URLSearchParams(location.search).get('next') || '';
-window.adminLogin = window.pendingDestination.startsWith('/admin/');
-if (location.pathname === '/login') history.replaceState(null, '', '/login');
+const loginPage = ['/login', '/admin/login'].includes(location.pathname);
+const pendingDestination = loginPage ? new URLSearchParams(location.search).get('next') || '' : '';
+if (loginPage) history.replaceState(null, '', location.pathname);
 window.addEventListener('pageshow', event => {
   if (event.persisted && location.pathname.startsWith('/admin/')) location.reload();
 });
@@ -29,6 +29,25 @@ async function send(url, method = 'POST', data = {}) {
   return result;
 }
 
+async function finishSignIn(role) {
+  const admin = location.pathname === '/admin/login' || location.pathname === '/setup';
+  const response = await fetch('/api/auth/session', {
+    credentials: 'same-origin', cache: 'no-store', redirect: 'error'
+  });
+  if (!response.ok && response.status !== 401) {
+    throw new Error('Could not verify your session. Please try again.');
+  }
+  if (response.status === 401 || role !== (admin ? 'ADMIN' : 'EMPLOYEE') ||
+      (await response.json()).role !== role) {
+    notice('Your browser rejected the session cookie. Open the site over HTTPS or http://localhost.');
+    return;
+  }
+  const allowed = admin ? /^\/admin\/(dashboard|devices|reports|employees|settings)$/ :
+    /^\/attendance(?:\?t=[0-9]{6})?$/;
+  location.replace(allowed.test(pendingDestination) ? pendingDestination :
+    admin ? '/admin/dashboard' : '/attendance');
+}
+
 function credentials(data) {
   const dialog = find('#credentials');
   for (const key of ['device_code', 'secret_key']) {
@@ -53,11 +72,12 @@ document.addEventListener('submit', async event => {
     const result = await send(form.dataset.api + (id ? '/' + id : ''),
       id ? 'PATCH' : form.dataset.method || 'POST', data);
     if (result.role) {
-      const admin = result.role === 'ADMIN';
-      const allowed = admin ? /^\/admin\/(dashboard|devices|reports|employees|settings)$/ :
-        /^\/attendance(?:\?t=[0-9]{6})?$/;
-      location.replace(allowed.test(pendingDestination) ? pendingDestination :
-        admin ? '/admin/dashboard' : '/attendance');
+      if (location.pathname === '/setup') {
+        form.reset();
+        form.hidden = true;
+        find('#setup-complete').hidden = false;
+      }
+      await finishSignIn(result.role);
     } else if (result.secret_key) {
       form.closest('dialog').close();
       credentials(result);
@@ -79,7 +99,7 @@ document.addEventListener('click', async event => {
     if ('print' in opt) window.print();
     if ('logout' in opt) {
       await send('/api/auth/logout');
-      location.replace('/login');
+      location.replace(location.pathname.startsWith('/admin/') ? '/admin/login' : '/login');
     }
     if ('test' in opt) {
       await send('/api/admin/settings/telegram/test');

@@ -6,17 +6,11 @@ Use a private PostgreSQL 16 database, an HTTPS domain reachable from staff phone
 
 1. From the project root run `python app/scripts/init_env.py` once. It uses Python's standard library to create `app/.env` with fresh signing and encryption keys. Keep it private. Back it up separately from the database. Replacing the encryption key breaks access to stored Telegram tokens.
 2. The bundled database password is for development. For production, before creating the volume, generate a random URL-safe password. Set `POSTGRES_PASSWORD` in a private **root** `.env` and replace the password in `DATABASE_URL` inside **app/.env** with the same value. The database host inside Compose is `postgres`. Changing the variable later does not rotate an existing database password.
-3. Set `PUBLIC_ORIGIN=https://attendance.example.com` in **app/.env**, replacing the example domain with your real site. Use the exact scheme, hostname and port without a path. Only the local desktop demo uses HTTP on localhost.
+3. Set `PUBLIC_ORIGIN=https://attendance.example.com` in **app/.env**, replacing the example domain with your real site. Use the exact scheme, hostname and port without a path. Only the local desktop demo uses HTTP on localhost. If you choose `APP_PORT=9191` in the root `.env` for a local trial, use `PUBLIC_ORIGIN=http://localhost:9191` and open that same URL.
+
+   **Protect setup before starting.** Set an optional long random `SETUP_TOKEN` in `app/.env` or keep the site private until you finish the wizard. Without a token, the first visitor can claim the installation. Never include the token in a URL.
 4. Choose storage below. Launch with `docker compose up -d --build`. The app binds to localhost port 8080 by default. The database has no host port. Set `APP_PORT` in the root environment to change the app port.
-5. Run `make migrate-up`. Without Make use `docker compose exec app python scripts/migrate.py up`. Then run **one** of the following on a private terminal.
-
-| Goal | Command |
-| --- | --- |
-| Disposable demo workspace | `make seed` or `docker compose exec app python scripts/seed.py` |
-| Real workspace and first administrator | `docker compose exec app python scripts/seed.py --owner` |
-
-The real setup prompts for the password, name, lowercase slug, owner email and IANA time zone such as `Asia/Jakarta`. The owner email must be globally unique. Repeating setup with an existing slug leaves data alone. Do not seed demo credentials in production.
-
+5. Run `make migrate-up`. Without Make use `docker compose exec app python scripts/migrate.py up`. Use `make setup` to combine the Compose start and migration steps. The app never migrates automatically. Until the schema is ready, the site displays a migration message.
 6. Serve the app through a reverse proxy with a valid certificate. A minimal Caddy site on the same host can use the following configuration. Replace the domain. Avoid logging query strings containing short-lived codes or request bodies containing photos.
 
 ```caddyfile
@@ -29,6 +23,24 @@ attendance.example.com {
 ```
 
 Allow HTTPS from the counter to the server and keep the counter's HTTP service private. Use a trusted certificate chain supported by the firmware. Verify sign-in from a phone before printing stickers. The app keeps Secure cookies in all environments.
+
+## Create the workspace
+
+Open your HTTPS origin. While no administrator exists, the site redirects to `/setup`.
+
+1. Enter a workspace name and a slug of 1 to 100 lowercase letters, digits or hyphens. Employees use the slug to sign in.
+2. Select the IANA time zone for attendance and reports. The default is `Asia/Jakarta`.
+3. Enter the owner's email address and the same password twice. Use 12 to 256 characters. Enter the setup token if prompted.
+4. Select **Create workspace**. The site signs you into the dashboard. A second submission cannot create another owner. You can remove the setup token from `app/.env` after setup and recreate the app container. This does not reopen setup.
+
+Return to `/admin/login` with your email and password. Employees use `/login` with their workspace slug, phone number and PIN. Keep Secure cookies enabled. If your browser rejects the cookie after registration, the account already exists. Correct the HTTPS origin and sign in as the administrator.
+
+## CLI alternatives
+
+Use these only as alternatives to the wizard. The command line connects directly to the database and does not require a web setup token.
+
+- To create a workspace from a trusted terminal, run `docker compose exec app python scripts/seed.py --owner` and follow the prompts. An existing slug is left untouched.
+- For a disposable demo only, use `make seed` or `docker compose exec app python scripts/seed.py`. Keep the one-time owner login, employee PIN and device key private. Never seed demo credentials in production.
 
 ## Private local folder
 

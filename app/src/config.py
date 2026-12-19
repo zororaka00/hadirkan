@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     )
     database_url: str
     public_origin: str = "http://localhost:8080"
+    setup_token: str = Field(default="", repr=False)
     jwt_secret: str = Field(min_length=32)
     app_encryption_key: str
     employee_session_days: int = Field(default=90, gt=0)

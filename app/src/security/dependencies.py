@@ -12,6 +12,7 @@ from robyn import Response
 import db
 from config import settings
 from security.auth import current
+from services.setup_service import MigrationRequired, needs_setup
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +71,22 @@ def read_body(request):
     return payload
 
 
+async def page_redirect(request, conn, user, role):
+    path = request.url.path
+    if not user or user["role"] != "ADMIN":
+        if await needs_setup(conn):
+            return None if path == "/setup" else redirect("/setup")
+    if path == "/setup":
+        return redirect("/")
+    if role and (not user or user["role"] != role):
+        token = request.query_params.get("t", "")
+        if path == "/attendance" and re.fullmatch("[0-9]{6}", token):
+            path += "?t=" + token
+        login = "/admin/login" if role == "ADMIN" else "/login"
+        return redirect(login + "?next=" + quote(path, safe=""))
+    return None
+
+
 def endpoint(role=None, page=False):
     def decorate(handler):
         async def guarded(request):
@@ -77,18 +94,26 @@ def endpoint(role=None, page=False):
                 data = read_body(request)
                 async with db.pool.connection() as conn:
                     user = await current(request, conn)
-                    if role and not user and page:
-                        token = request.query_params.get("t", "")
-                        dest = request.url.path
-                        if dest == "/attendance" and re.fullmatch("[0-9]{6}", token):
-                            dest += "?t=" + token
-                        result = redirect("/login?next=" + quote(dest, safe=""))
-                    elif role and not user:
-                        raise Problem(401, "Please sign in again.")
-                    elif role and user["role"] != role:
-                        result = redirect("/") if page else reply({"error": "Access denied."}, 403)
-                    else:
+                    result = await page_redirect(request, conn, user, role) if page else None
+                    if result is None:
+                        if role and not user:
+                            raise Problem(401, "Please sign in again.")
+                        if role and user["role"] != role:
+                            raise Problem(403, "Access denied.")
                         result = await handler(request, conn, user, data)
+            except (
+                MigrationRequired,
+                psycopg.errors.UndefinedTable,
+                psycopg.errors.UndefinedColumn,
+            ):
+                message = (
+                    "Run database migrations first. Run make migrate-up from the project root."
+                )
+                result = (
+                    Response(503, {"Content-Type": "text/plain; charset=utf-8"}, message)
+                    if page
+                    else reply({"error": message}, 503)
+                )
             except Problem as exc:
                 result = reply({"error": str(exc)}, exc.status)
             except (psycopg.errors.ForeignKeyViolation, psycopg.errors.UniqueViolation):

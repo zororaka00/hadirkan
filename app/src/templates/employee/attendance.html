@@ -22,8 +22,9 @@
     <section id="capture" hidden>
         <div class="preview"><video autoplay muted playsinline></video><span>Live camera</span></div>
         <p class="sub my-3" id="hint" role="status">Starting camera…</p>
-        <button class="primary w-full py-4" id="snap" disabled>{{ 'Clock In Now' if action=='CHECK_IN' else 'Clock Out
-            Now' }}</button>
+        <button class="primary w-full py-4" id="snap" disabled>
+            {{ 'Clock In Now' if action=='CHECK_IN' else 'Clock Out Now' }}
+        </button>
         <button class="quiet w-full" id="retry" hidden>Try camera again</button>
     </section>
     <section id="success" class="panel success" role="status" hidden>

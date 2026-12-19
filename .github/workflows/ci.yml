@@ -32,7 +32,7 @@ jobs:
       - run: uv run ruff check . && uv run ruff format --check .
       - run: npm ci --ignore-scripts && npm run build
       - run: node --check src/static/js/app.js && node --check src/static/js/camera.js
-      - run: node --test tests/camera.test.mjs
+      - run: node --test tests/camera.test.mjs tests/auth.test.mjs
       - run: uv run pytest -q
       - run: docker build -t hadirkan-ci .
   firmware:
