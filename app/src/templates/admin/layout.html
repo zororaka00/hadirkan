@@ -1,11 +1,31 @@
 {% extends 'base.html' %}
 {% block body %}
 <div class="shell">
-<aside>{{ logo() }}
-<nav>{% for route, label in [('dashboard','Overview'),('employees','Employees'),('devices','Devices'),('reports','Reports'),('settings','Settings')] %}
+<aside>
+<div class="rail-top">
+<button type="button" class="quiet menu-toggle" data-nav-toggle aria-label="Open menu" aria-expanded="false" aria-controls="admin-drawer">
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+    <path d="M4 6h16M4 12h16M4 18h16"/>
+  </svg>
+</button>
+{{ logo() }}
+<button type="button" class="quiet mobile-logout" data-logout>Sign Out</button>
+</div>
+<div class="nav-backdrop" data-nav-close hidden></div>
+<div class="nav-drawer" id="admin-drawer">
+<div class="drawer-head">
+{{ logo() }}
+<button type="button" class="quiet icon-btn" data-nav-close aria-label="Close menu">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+    <path d="M18 6 6 18M6 6l12 12"/>
+  </svg>
+</button>
+</div>
+<nav aria-label="Admin menu">{% for route, label in [('dashboard','Overview'),('employees','Employee'),('devices','Device'),('reports','Report'),('settings','Setting')] %}
 <a href="/admin/{{ route }}" {% if page==route %}aria-current="page"{% endif %}>{{ label }}</a>
 {% endfor %}</nav>
-<button class="quiet" data-logout>Sign out</button>
+<button type="button" class="quiet drawer-logout" data-logout>Sign Out</button>
+</div>
 </aside>
 <main class="desk">
 <header class="head">
@@ -14,9 +34,9 @@
 </header>
 {% block content %}{% endblock %}
 </main></div>
-<dialog id="credentials"><h2>Connect your counter</h2>
-<p>Save this secret now. It only appears once.</p>
-<label>Device code<input readonly name="device_code"></label>
-<label>Secret key<input readonly name="secret_key"></label>
+<dialog id="credentials"><h2>Connect Counter</h2>
+<p>Save this secret now. It will only appear once.</p>
+<label>Device Code<input readonly name="device_code"></label>
+<label>Secret Key<input readonly name="secret_key"></label>
 <button class="primary" data-refresh>Done</button></dialog>
 {% endblock %}

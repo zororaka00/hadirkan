@@ -1,11 +1,39 @@
 {% extends 'admin/layout.html' %}
+{% from '_macros.html' import table_pager %}
 {% block content %}
 <section class="panel">
-<div class="flex justify-between gap-4 flex-wrap items-end">
-<form class="flex gap-2 items-end"><label>Payroll month<input type="month" name="month" required value="{{ month }}"></label><button>Apply</button></form>
+<div class="flex justify-between gap-4 flex-wrap items-end mb-4">
+<form class="flex gap-2 items-end"><label>Payroll Month<input type="month" name="month" required value="{{ month }}"></label><button>Apply</button></form>
 <div class="flex gap-2">{% for fmt in ['xlsx','csv'] %}<a class="button" href="/api/admin/reports/monthly?month={{ month }}&amp;format={{ fmt }}">Export {{ fmt.upper() }}</a>{% endfor %}</div></div>
-<div class="scroll"><table><thead><tr><th>Employee</th><th>Phone</th><th>Days</th><th>Late arrivals</th><th>Late minutes</th><th>Hours</th></tr></thead><tbody>
-{% for r in rows %}<tr><td>{{ r.name }}</td><td>{{ r.phone }}</td><td>{{ r.attendance_days }}</td><td>{{ r.late_count }}</td><td>{{ r.late_minutes }}</td><td>{{ '%.2f'|format(r.worked_hours) }}</td></tr>
-{% else %}<tr><td colspan="6">No employees in this workspace.</td></tr>{% endfor %}</tbody></table></div>
-<p class="sub">Hours include completed shifts up to 16 hours, assigned to the month of clock-in. Times use {{ user.timezone }}.</p>
+<div class="table-box" data-table="reports" data-default-size="10">
+<div class="table-controls">
+<label class="table-search"><span class="sr-only">Search report</span><input type="search" data-table-search placeholder="Search name or phone"></label>
+<div class="table-filters">
+<select data-table-filter="status" aria-label="Filter by status">
+<option value="">All Status</option>
+<option value="present">Present</option>
+<option value="absent">Absent</option>
+<option value="late">Has Late</option>
+<option value="ontime">On Time</option>
+</select>
+<button type="button" class="quiet table-reset" data-table-reset hidden>Reset</button>
+</div>
+</div>
+<div class="scroll table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Phone</th><th>Attendance</th><th>Late Count</th><th>Late (min)</th><th>Work Hour</th></tr></thead><tbody>
+{% for r in rows %}
+{% set tags = ['present' if r.attendance_days > 0 else 'absent', 'late' if r.late_count > 0 else 'ontime'] %}
+<tr data-row data-search="{{ (r.name ~ ' ' ~ r.phone)|lower }}" data-status="{{ tags|join(',') }}">
+<td data-label="Employee" class="cell-primary">{{ r.name }}</td>
+<td data-label="Phone">{{ r.phone }}</td>
+<td data-label="Attendance">{{ r.attendance_days }}</td>
+<td data-label="Late Count">{{ r.late_count }}</td>
+<td data-label="Late (min)">{{ r.late_minutes }}</td>
+<td data-label="Work Hour">{{ '%.2f'|format(r.worked_hours) }}</td>
+</tr>
+{% else %}<tr data-empty-initial><td colspan="6" class="empty-cell">No employee in this workspace.</td></tr>{% endfor %}
+<tr data-empty-filtered hidden><td colspan="6" class="empty-cell">No matching record found.</td></tr>
+</tbody></table></div>
+{{ table_pager() }}
+</div>
+<p class="sub mt-3">Work duration counts completed shift up to 16 hr, assigned to the clock in month. Time zone: {{ user.timezone }}.</p>
 </section>{% endblock %}

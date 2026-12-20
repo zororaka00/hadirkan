@@ -1,23 +1,23 @@
 {% extends 'base.html' %}
+{% from '_macros.html' import secret_toggle %}
 {% block body %}
 <main class="login">
 <section class="intro">
 {{ logo() }}
 <div><div class="clockart" aria-hidden="true"><span></span></div>
 <h1>One tap.<br>Shift started.</h1>
-<p>Join the shop Wi-Fi, scan the counter sticker and take a quick selfie.</p></div>
+<p>Join the shop WiFi, scan the counter sticker, and take a quick selfie.</p></div>
 <small>Attendance without GPS tracking</small>
 </section>
 <section class="entry">
 <div class="w-full max-w-sm mx-auto">
-<p class="eyebrow">Employee sign-in</p>
+<p class="eyebrow">Employee Login</p>
 <h2>Welcome back</h2><p class="sub">Use the workspace and PIN your manager gave you.</p>
 <form method="post" data-api="/api/auth/employee/login">
-<label>Workspace slug<input name="slug" placeholder="main-street" autocapitalize="none" maxlength="100" required></label>
-<label>Phone number<input type="tel" name="phone" placeholder="Your phone number" autocomplete="tel" required></label>
-<label>6-digit PIN<input type="password" inputmode="numeric" pattern="[0-9]{6}" name="pin" maxlength="6" autocomplete="current-password" placeholder="••••••" required></label>
-<button class="primary">Sign in <span aria-hidden="true">→</span></button>
+<label>Workspace Slug<input name="slug" placeholder="maincafe" autocapitalize="none" maxlength="100" required></label>
+<label>Phone Number<input type="tel" name="phone" placeholder="Your phone number" autocomplete="tel" required></label>
+<label>6 Digit PIN<span class="secret-field"><input type="password" inputmode="numeric" pattern="[0-9]{6}" name="pin" maxlength="6" autocomplete="current-password" placeholder="••••••" required>{{ secret_toggle('Show PIN') }}</span></label>
+<button class="primary">Sign In <span aria-hidden="true">→</span></button>
 </form>
-<a class="alternate" href="/admin/login">Admin sign-in</a>
 </div></section></main>
 {% endblock %}

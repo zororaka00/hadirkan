@@ -1,15 +1,49 @@
+{% from '_macros.html' import table_pager %}
 <div class="grid grid-cols-3 gap-2 sm:gap-4 mb-5">
-{% for label,value in [('Arrivals',metrics.arrivals),('Clock-outs',metrics.departures),('Late',metrics.late)] %}
+{% for label,value in [('Clock In',metrics.arrivals),('Clock Out',metrics.departures),('Late',metrics.late)] %}
 <div class="metric"><span>{{ label }}</span><strong>{{ value }}</strong></div>
 {% endfor %}</div>
-<section class="panel mb-5"><header class="line"><h3>Counter status</h3><a href="/admin/devices">Manage devices</a></header>
+<section class="panel mb-5"><header class="line"><h3>Counter Status</h3><a href="/admin/devices">Manage Device</a></header>
 {% for d in devices %}<div class="line"><span>{{ d.name }} · {{ d.local_ip or 'No address yet' }}</span><span class="pill {{ 'ok' if d.online else '' }}">{{ 'Online' if d.online else ('Offline' if d.is_active else 'Inactive') }}</span></div>
-{% else %}<p class="sub">Add a device to see its connection status.</p>{% endfor %}
+{% else %}<p class="sub">Add a device to check connection status.</p>{% endfor %}
 </section>
-<section class="panel"><h3>Today's activity</h3>
-<div class="scroll"><table><thead><tr><th>Employee</th><th>Time</th><th>Action</th><th>Counter</th><th>Selfie</th></tr></thead>
-<tbody>{% for r in rows %}<tr><td>{{ r.name }}</td><td>{{ r.recorded_at.strftime('%H:%M') }}</td>
-<td>{{ r.type.replace('_',' ').title() }} {% if r.late_minutes %}<span class="pill">{{ r.late_minutes }} min late</span>{% endif %}</td>
-<td>{{ r.device }}</td><td><button data-photo="{{ r.id }}">View</button></td></tr>
-{% else %}<tr><td colspan="5">No attendance recorded today.</td></tr>{% endfor %}</tbody></table></div>
-<p class="sub">Latest 100 entries · {{ user.timezone }}</p></section>
+<section class="panel">
+<div class="head-inline"><h3>Today Activity</h3><span class="sub">Time zone: {{ user.timezone }}</span></div>
+<div class="table-box" data-table="activity" data-default-size="10">
+<div class="table-controls">
+<label class="table-search"><span class="sr-only">Search activity</span><input type="search" data-table-search placeholder="Search employee or counter"></label>
+<div class="table-filters">
+<select data-table-filter="action" aria-label="Filter by action">
+<option value="">All Action</option>
+<option value="CHECK_IN">Check In</option>
+<option value="CHECK_OUT">Check Out</option>
+</select>
+<select data-table-filter="status" aria-label="Filter by status">
+<option value="">All Status</option>
+<option value="ontime">On Time</option>
+<option value="late">Late</option>
+</select>
+{% if devices %}
+<select data-table-filter="counter" aria-label="Filter by counter">
+<option value="">All Counter</option>
+{% for d in devices %}<option value="{{ d.name }}">{{ d.name }}</option>{% endfor %}
+</select>
+{% endif %}
+<button type="button" class="quiet table-reset" data-table-reset hidden>Reset</button>
+</div>
+</div>
+<div class="scroll table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Time</th><th>Action</th><th>Counter</th><th>Selfie</th></tr></thead>
+<tbody>{% for r in rows %}
+<tr data-row data-search="{{ (r.name ~ ' ' ~ r.device ~ ' ' ~ r.type.replace('_',' '))|lower }}" data-action="{{ r.type }}" data-status="{{ 'late' if r.late_minutes else 'ontime' }}" data-counter="{{ r.device }}">
+<td data-label="Employee" class="cell-primary">{{ r.name }}</td>
+<td data-label="Time">{{ r.recorded_at.strftime('%H:%M') }}</td>
+<td data-label="Action"><span class="action-cell">{{ r.type.replace('_',' ').title() }}{% if r.late_minutes %} <span class="pill">{{ r.late_minutes }} min late</span>{% endif %}</span></td>
+<td data-label="Counter">{{ r.device }}</td>
+<td data-label="Selfie" class="cell-actions"><button type="button" data-photo="{{ r.id }}">View</button></td>
+</tr>
+{% else %}<tr data-empty-initial><td colspan="5" class="empty-cell">No attendance recorded today.</td></tr>{% endfor %}
+<tr data-empty-filtered hidden><td colspan="5" class="empty-cell">No matching record found.</td></tr>
+</tbody></table></div>
+{{ table_pager() }}
+</div>
+</section>

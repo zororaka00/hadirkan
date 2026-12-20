@@ -3,7 +3,7 @@
 <script defer src="/static/js/camera.js"></script>{% endblock %}
 {% block body %}
 <main class="phone" id="attendance" data-shop="{{ user.shop }}" data-timezone="{{ user.timezone }}">
-    <header class="flex justify-between items-center">{{ logo() }}<button class="quiet" data-logout>Sign out</button>
+    <header class="flex justify-between items-center">{{ logo() }}<button class="quiet" data-logout>Sign Out</button>
     </header>
     <section class="my-7">
         <p class="eyebrow">{{ user.shop }}</p>
@@ -11,28 +11,28 @@
     </section>
     <section class="panel" id="rescan" hidden>
         <h3>Ready for your shift?</h3>
-        <p class="my-3" id="scan-text">Scan the QR sticker on the counter device to start check-in.</p>
-        <p class="sub">Use the shop Wi-Fi. You can also open your saved counter shortcut.</p>
+        <p class="my-3" id="scan-text">Scan the QR sticker on the counter device to start attendance.</p>
+        <p class="sub">Use the shop WiFi. You can also open your saved counter shortcut.</p>
         <details class="mt-5">
-            <summary>Enter a counter code manually</summary>
-            <form method="post" id="manual"><label>Current code<input name="token" inputmode="numeric" maxlength="6"
+            <summary>Enter Counter Code Manually</summary>
+            <form method="post" id="manual"><label>Current Code<input name="token" inputmode="numeric" maxlength="6"
                         pattern="[0-9]{6}" required></label><button>Continue</button></form>
         </details>
     </section>
     <section id="capture" hidden>
-        <div class="preview"><video autoplay muted playsinline></video><span>Live camera</span></div>
+        <div class="preview"><video autoplay muted playsinline></video><span>Live Camera</span></div>
         <p class="sub my-3" id="hint" role="status">Starting camera…</p>
         <button class="primary w-full py-4" id="snap" disabled>
             {{ 'Clock In Now' if action=='CHECK_IN' else 'Clock Out Now' }}
         </button>
-        <button class="quiet w-full" id="retry" hidden>Try camera again</button>
+        <button class="quiet w-full" id="retry" hidden>Try Camera Again</button>
     </section>
     <section id="success" class="panel success" role="status" hidden>
         <h2></h2>
         <p></p>
     </section>
     <section class="mt-8">
-        <h3>Recent activity</h3>
+        <h3>Recent Activity</h3>
         <ul id="history">{% for r in rows %}<li class="line"><span>{{ r.type.replace('_',' ').title() }}</span><time>{{
                     r.recorded_at.strftime('%b %d · %H:%M') }}</time></li>
             {% else %}<li class="empty sub">No activity yet this month.</li>{% endfor %}</ul>

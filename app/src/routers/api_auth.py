@@ -6,7 +6,7 @@ from security.dependencies import Problem, endpoint, field, reply
 router = SubRouter(prefix="/api/auth")
 
 
-INVALID_LOGIN = "Check your details. Five failures lock sign-in for 15 minutes."
+INVALID_LOGIN = "Check your login info. Five failed attempts lock login for 15 minutes."
 
 
 @endpoint()

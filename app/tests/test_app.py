@@ -64,6 +64,7 @@ def test_separate_login_pages(portal):
     assert (
         "/api/auth/employee/login" in employee_form and "/api/auth/admin/login" not in employee_form
     )
+    assert "/admin/login" not in employee_form and "admin" not in employee_form.lower()
     assert "/api/auth/admin/login" in admin_form and "/api/auth/employee/login" not in admin_form
     assert 'name="password"' not in employee_form and 'name="pin"' not in admin_form
     assert (
@@ -361,3 +362,54 @@ def test_formula_escape():
         )
     ]
     assert b"'=2+2,'+12345" in export(data, "csv")[0]
+
+
+def test_ui_ux_improvements(portal):
+    import re
+
+    client, _ = portal
+    employee_login = client.get("/login").text
+    admin_login = client.get("/admin/login").text
+    assert "/admin/login" not in employee_login and "admin" not in employee_login.lower()
+    assert "data-toggle-secret" in employee_login
+    assert "data-toggle-secret" in admin_login
+
+    # Submit one check-in so dashboard Today Activity renders a real row with mobile Card List attributes.
+    employee = login(client, EMP)
+    img = BytesIO()
+    Image.new("RGB", (120, 120), "green").save(img, "JPEG")
+    assert (
+        client.post(
+            "/api/attendance/submit",
+            json_data={
+                "token": token_for_window(DEVICE_KEY, int(time.time()) // 30),
+                "selfie_base64": base64.b64encode(img.getvalue()).decode(),
+            },
+            headers=employee,
+        ).status_code
+        == 201
+    )
+
+    admin = login(client, ADMIN)
+    for page in ("dashboard", "employees", "devices", "reports", "settings"):
+        html = client.get("/admin/" + page, headers=admin).text
+        assert "data-nav-toggle" in html and 'id="admin-drawer"' in html
+        # Verify visible label/heading/nav/button text avoids hyphen '-'
+        for match in re.findall(
+            r"<(?:h1|h2|h3|th|button|a)[^>]*>([^<]+)</(?:h1|h2|h3|th|button|a)>", html
+        ):
+            text = match.strip()
+            if text:
+                assert "-" not in text, (page, text)
+
+    for page in ("dashboard", "employees", "devices", "reports"):
+        html = client.get("/admin/" + page, headers=admin).text
+        assert "data-table=" in html
+        assert "data-table-search" in html
+        assert "data-table-filter=" in html
+        assert "data-label=" in html
+        for size in ("10", "25", "50", "100"):
+            assert f'value="{size}"' in html
+
+    assert "data-toggle-secret" in client.get("/admin/employees", headers=admin).text
+    assert "data-toggle-secret" in client.get("/admin/settings", headers=admin).text

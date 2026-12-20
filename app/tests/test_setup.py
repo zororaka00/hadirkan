@@ -33,6 +33,7 @@ def test_before_and_after_setup(empty_portal):
         assert result.status_code == 302 and result.headers.get("location") == "/setup"
     form = client.get("/setup")
     assert form.ok and 'value="Asia/Jakarta" selected' in form.text
+    assert form.text.count("data-toggle-secret") >= 2
     assert 'name="setup_token"' not in form.text
     res = client.post(POST, json_data=OWNER, headers={"Origin": ORIGIN})
     assert res.status_code == 201 and res.json() == {"role": "ADMIN"}

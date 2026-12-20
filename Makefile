@@ -11,4 +11,4 @@ migrate-down:
 seed:
 	docker compose exec app python scripts/seed.py
 test:
-	cd app && uv run pytest && uv run ruff check . && node --test tests/camera.test.mjs tests/auth.test.mjs
+	cd app && uv run pytest && uv run ruff check . && node --test tests/camera.test.mjs tests/auth.test.mjs tests/ui.test.mjs

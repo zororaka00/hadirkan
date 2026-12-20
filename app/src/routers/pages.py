@@ -16,6 +16,13 @@ router = SubRouter()
 templates = JinjaTemplate(str(Path(__file__).resolve().parents[1] / "templates"))
 templates.env.policies["json.dumps_kwargs"] = {"default": str, "sort_keys": True}
 render = templates.render_template
+PAGE_TITLES = {
+    "dashboard": "Overview",
+    "employees": "Employee",
+    "devices": "Device",
+    "reports": "Report",
+    "settings": "Setting",
+}
 
 
 @router.get("/")
@@ -31,7 +38,7 @@ async def home(request, conn, user, data):
 async def setup(request, conn, user, data):
     return render(
         "auth/setup.html",
-        title="Create a workspace",
+        title="Create Workspace",
         zones=sorted(available_timezones()),
         token_required=bool(settings().setup_token),
     )
@@ -42,7 +49,7 @@ async def setup(request, conn, user, data):
 async def login(request, conn, user, data):
     if user and user["role"] == "EMPLOYEE":
         return redirect("/attendance")
-    return render("auth/login.html", title="Employee sign-in")
+    return render("auth/login.html", title="Employee Login")
 
 
 @router.get("/admin/login")
@@ -50,7 +57,7 @@ async def login(request, conn, user, data):
 async def admin_login(request, conn, user, data):
     if user and user["role"] == "ADMIN":
         return redirect("/admin/dashboard")
-    return render("auth/admin_login.html", title="Admin sign-in")
+    return render("auth/admin_login.html", title="Admin Login")
 
 
 @router.get("/attendance")
@@ -70,7 +77,7 @@ async def admin(request, conn, user, data):
     page = request.url.path.rsplit("/", 1)[1]
     org = user["organization_id"]
     now = datetime.now(ZoneInfo(user["timezone"]))
-    context = {"user": user, "page": page, "title": page.title(), "now": now}
+    context = {"user": user, "page": page, "title": PAGE_TITLES[page], "now": now}
     if page in ("dashboard", "devices"):
         context["devices"] = await listing(conn, org, "devices")
     if page in ("employees", "settings"):
@@ -91,7 +98,7 @@ async def admin(request, conn, user, data):
             """SELECT a.id,u.name,a.type,a.late_minutes,
             a.recorded_at AT TIME ZONE %s AS recorded_at,d.name AS device
             FROM attendances a JOIN users u ON a.user_id=u.id JOIN devices d ON a.device_id=d.id
-            WHERE a.organization_id=%s AND a.recorded_at>=%s ORDER BY a.recorded_at DESC LIMIT 100""",
+            WHERE a.organization_id=%s AND a.recorded_at>=%s ORDER BY a.recorded_at DESC LIMIT 500""",
             (user["timezone"], org, today),
         )
         if request.headers.get("hx-request") == "true":
