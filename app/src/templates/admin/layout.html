@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from '_macros.html' import dialog_close %}
 {% block body %}
 <div class="shell">
 <aside>
@@ -8,23 +9,34 @@
     <path d="M4 6h16M4 12h16M4 18h16"/>
   </svg>
 </button>
-{{ logo() }}
-<button type="button" class="quiet mobile-logout" data-logout>Sign Out</button>
+{{ logo('/admin/dashboard') }}
 </div>
 <div class="nav-backdrop" data-nav-close hidden></div>
 <div class="nav-drawer" id="admin-drawer">
 <div class="drawer-head">
-{{ logo() }}
+{{ logo('/admin/dashboard') }}
 <button type="button" class="quiet icon-btn" data-nav-close aria-label="Close menu">
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
     <path d="M18 6 6 18M6 6l12 12"/>
   </svg>
 </button>
 </div>
-<nav aria-label="Admin menu">{% for route, label in [('dashboard','Overview'),('employees','Employee'),('devices','Device'),('reports','Report'),('settings','Setting')] %}
-<a href="/admin/{{ route }}" {% if page==route %}aria-current="page"{% endif %}>{{ label }}</a>
+<nav aria-label="Admin menu">{% for route, label, icon in [
+  ('dashboard','Overview','<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/>'),
+  ('employees','Employee','<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
+  ('devices','Device','<rect x="4" y="3" width="16" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>'),
+  ('reports','Report','<path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/>'),
+  ('settings','Setting','<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>')
+] %}
+<a href="/admin/{{ route }}" {% if page==route %}aria-current="page"{% endif %}>
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ icon|safe }}</svg>
+  <span>{{ label }}</span>
+</a>
 {% endfor %}</nav>
-<button type="button" class="quiet drawer-logout" data-logout>Sign Out</button>
+<button type="button" class="quiet drawer-logout" data-logout>
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+  <span>Sign Out</span>
+</button>
 </div>
 </aside>
 <main class="desk">
@@ -34,9 +46,25 @@
 </header>
 {% block content %}{% endblock %}
 </main></div>
-<dialog id="credentials"><h2>Connect Counter</h2>
-<p>Save this secret now. It will only appear once.</p>
-<label>Device Code<input readonly name="device_code"></label>
-<label>Secret Key<input readonly name="secret_key"></label>
-<button class="primary" data-refresh>Done</button></dialog>
+<dialog id="credentials" data-lock-backdrop>
+<div class="dialog-head"><h2>Connect Counter</h2></div>
+<p class="sub mb-4">Save this secret now. It will only appear once.</p>
+<div class="dialog-stack">
+<label>Device Code
+<span class="copy-field"><input readonly name="device_code"><button type="button" class="copy-btn" data-copy-field="device_code" data-copy-label="Device code">Copy</button></span>
+</label>
+<label>Secret Key
+<span class="copy-field"><input readonly name="secret_key"><button type="button" class="copy-btn" data-copy-field="secret_key" data-copy-label="Secret key">Copy</button></span>
+</label>
+</div>
+<div class="dialog-foot"><button class="primary" data-refresh>Done</button></div>
+</dialog>
+<dialog id="confirm-dialog" class="dialog-confirm" aria-labelledby="confirm-title">
+<div class="dialog-head"><h2 id="confirm-title">Confirm Action</h2>{{ dialog_close('Close confirmation') }}</div>
+<p class="sub" data-confirm-message></p>
+<div class="dialog-foot">
+<button type="button" data-confirm-cancel>Cancel</button>
+<button type="button" class="danger" data-confirm-ok>Confirm</button>
+</div>
+</dialog>
 {% endblock %}

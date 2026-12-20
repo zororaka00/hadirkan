@@ -3,7 +3,7 @@
 {% block body %}
 <main class="login setup">
 <section class="intro">
-{{ logo() }}
+{{ logo('/setup') }}
 <div>
 <p class="eyebrow">Initial Setup</p>
 <h1>Set up your<br>workspace.</h1>
@@ -12,7 +12,7 @@
 <small>This page will close after the first administrator account is created.</small>
 </section>
 <section class="entry">
-<div class="w-full max-w-lg mx-auto">
+<div class="w-full max-w-lg mx-auto auth-card">
 <p class="eyebrow">Hadirkan Setup</p>
 <h2>Create Workspace</h2>
 <p class="sub">You will be signed in as the first administrator.</p>
@@ -34,6 +34,7 @@
 {% endif %}
 <button class="primary">Create Workspace <span aria-hidden="true">→</span></button>
 </form>
+<p class="sub mobile-setup-note">This page will close after the first administrator account is created.</p>
 <p id="setup-complete" class="panel mt-5" hidden>Workspace created. <a href="/admin/login">Go to Admin Login</a></p>
 </div>
 </section>

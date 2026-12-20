@@ -17,8 +17,8 @@
   <noscript>
     <p class="panel">Enable JavaScript to sign in, use the camera and manage attendance.</p>
   </noscript>
-  {% macro logo() -%}
-  <a class="brand" href="/" aria-label="Hadirkan home">
+  {% macro logo(href='/') -%}
+  <a class="brand" href="{{ href }}" aria-label="Hadirkan home">
     <svg width="36" height="36" viewBox="0 0 40 40" fill="none" aria-hidden="true">
       <rect width="40" height="40" rx="13" fill="#c3f586" />
       <path d="M11 10v20m18-20v20M12 20l6 6 11-13" stroke="#123b34" stroke-width="4" stroke-linecap="round"
@@ -26,7 +26,7 @@
     </svg>Hadirkan</a>
   {%- endmacro %}
   {% block body %}{% endblock %}
-  <div role="status" id="notice" hidden></div>
+  <div id="notice" class="toast-stack" popover="manual" role="region" aria-label="Notifications" aria-live="polite" aria-atomic="false" hidden></div>
 </body>
 
 </html>

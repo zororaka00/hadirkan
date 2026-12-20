@@ -8,6 +8,8 @@ const source = readFileSync(new URL('../src/static/js/app.js', import.meta.url),
 function makeClassList(initial = []) {
   const set = new Set(initial);
   return {
+    add: (...names) => { for (const n of names) set.add(n); },
+    remove: (...names) => { for (const n of names) set.delete(n); },
     contains: name => set.has(name),
     toggle: (name, force) => {
       const next = force === undefined ? !set.has(name) : Boolean(force);
@@ -20,34 +22,76 @@ function makeClassList(initial = []) {
 
 function makeEl(tag, opts = {}) {
   const attrs = new Map(Object.entries(opts.attrs || {}));
+  const listeners = new Map();
   const el = {
     tagName: tag.toUpperCase(),
+    id: opts.id || '',
     type: opts.type || '',
+    name: opts.name || '',
     value: opts.value ?? '',
     hidden: Boolean(opts.hidden),
     disabled: Boolean(opts.disabled),
+    open: Boolean(opts.open),
     textContent: opts.textContent || '',
+    innerHTML: '',
     className: opts.className || '',
     dataset: { ...(opts.dataset || {}) },
-    classList: makeClassList(opts.classes || []),
+    classList: makeClassList(opts.classes || (opts.className ? opts.className.split(/\s+/) : [])),
+    style: { vars: {}, setProperty(k, v) { this.vars[k] = v; } },
     children: [],
     parent: null,
+    get parentNode() { return el.parent; },
     append(...nodes) {
       for (const n of nodes) {
+        if (n.parent && n.parent !== el) {
+          const i = n.parent.children.indexOf(n);
+          if (i >= 0) n.parent.children.splice(i, 1);
+        }
         n.parent = el;
-        el.children.push(n);
+        if (!el.children.includes(n)) el.children.push(n);
       }
     },
+    remove() {
+      if (!el.parent) return;
+      const i = el.parent.children.indexOf(el);
+      if (i >= 0) el.parent.children.splice(i, 1);
+      el.parent = null;
+    },
+    addEventListener(name, fn) {
+      if (!listeners.has(name)) listeners.set(name, []);
+      listeners.get(name).push(fn);
+    },
+    removeEventListener(name, fn) {
+      if (!listeners.has(name)) return;
+      listeners.set(name, listeners.get(name).filter(f => f !== fn));
+    },
+    dispatch(name, event = {}) {
+      for (const fn of [...(listeners.get(name) || [])]) fn(event);
+    },
+    showModal() { el.open = true; },
+    close() {
+      if (!el.open) return;
+      el.open = false;
+      el.dispatch('close', {});
+    },
+    hasAttribute(k) { return attrs.has(k); },
     getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
     setAttribute(k, v) { attrs.set(k, String(v)); },
     matches(sel) {
       if (sel === 'button') return el.tagName === 'BUTTON';
       if (sel === 'input') return el.tagName === 'INPUT';
+      if (sel === 'dialog') return el.tagName === 'DIALOG';
+      if (sel === 'dialog[open]') return el.tagName === 'DIALOG' && el.open;
+      if (sel === '#notice') return el.id === 'notice';
+      if (sel === '#confirm-dialog') return el.id === 'confirm-dialog';
+      if (sel === '#confirm-title') return el.id === 'confirm-title';
+      if (sel === '.toast') return el.classList.contains('toast') || el.className.split(/\s+/).includes('toast');
       if (sel === '.secret-field') return el.classList.contains('secret-field');
       if (sel === '.shell') return el.classList.contains('shell');
       if (sel === '.nav-backdrop') return el.classList.contains('nav-backdrop');
       if (sel === '[data-nav-toggle]') return 'navToggle' in el.dataset;
       if (sel === '[data-nav-close]') return 'navClose' in el.dataset;
+      if (sel === '#admin-drawer [data-nav-close]') return 'navClose' in el.dataset;
       if (sel === '[data-toggle-secret]') return 'toggleSecret' in el.dataset;
       if (sel === '[data-table]') return 'table' in el.dataset;
       if (sel === '[data-table-search]') return 'tableSearch' in el.dataset;
@@ -57,7 +101,13 @@ function makeEl(tag, opts = {}) {
       if (sel === '[data-table-info]') return 'tableInfo' in el.dataset;
       if (sel === '[data-table-pages]') return 'tablePages' in el.dataset;
       if (sel === '[data-empty-filtered]') return 'emptyFiltered' in el.dataset;
+      if (sel === '[data-confirm-message]') return 'confirmMessage' in el.dataset;
+      if (sel === '[data-confirm-ok]') return 'confirmOk' in el.dataset;
+      if (sel === '[data-confirm-cancel]') return 'confirmCancel' in el.dataset;
+      if (sel === '[data-dialog-title]') return 'dialogTitle' in el.dataset;
       if (sel === 'tbody tr[data-row]') return el.tagName === 'TR' && 'row' in el.dataset;
+      const nameMatch = sel.match(/^\[name="([^"]+)"\]$/);
+      if (nameMatch) return el.name === nameMatch[1];
       return false;
     },
     closest(sel) {
@@ -92,8 +142,13 @@ function makeEl(tag, opts = {}) {
   return el;
 }
 
-function mountApp(root, pathname = '/admin/employees') {
+function mountApp(root, pathname = '/admin/employees', extras = {}) {
   const listeners = new Map();
+  const timers = [];
+  const store = new Map(Object.entries(extras.storage || {}));
+  const copied = [];
+  const requests = [];
+  let reloads = 0;
   const doc = {
     body: root,
     activeElement: null,
@@ -103,22 +158,61 @@ function mountApp(root, pathname = '/admin/employees') {
     },
     querySelector: sel => root.querySelector(sel),
     querySelectorAll: sel => root.querySelectorAll(sel),
+    getElementById: id => root.querySelectorAll('*').find(n => n.id === id) || null,
     createElement: tag => makeEl(tag)
   };
-  runInNewContext(source, {
+  const ctx = {
     URLSearchParams,
-    location: { pathname, search: '', replace() {}, reload() {} },
+    location: { pathname, search: '', replace() {}, reload() { reloads++; } },
     history: { replaceState() {} },
     window: { addEventListener() {} },
     document: doc,
+    navigator: { clipboard: { writeText: async text => { copied.push(text); } } },
+    sessionStorage: {
+      getItem: k => store.has(k) ? store.get(k) : null,
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: k => { store.delete(k); }
+    },
     FormData: class { *[Symbol.iterator]() {} },
-    setTimeout() {},
-    clearTimeout() {},
-    fetch: async () => ({ ok: true, json: async () => ({}) })
-  });
+    setTimeout(fn, ms) {
+      const id = timers.length + 1;
+      timers.push({ id, fn, ms, cleared: false });
+      return id;
+    },
+    clearTimeout(id) {
+      const t = timers.find(item => item.id === id);
+      if (t) t.cleared = true;
+    },
+    fetch: extras.fetch || (async (url, opts) => {
+      requests.push({ url, method: opts && opts.method });
+      return { ok: true, json: async () => ({}) };
+    })
+  };
+  runInNewContext(source, ctx);
   return {
+    ctx,
+    timers,
+    store,
+    copied,
+    requests,
+    get reloads() { return reloads; },
+    flushTimers() {
+      let ran = true;
+      while (ran) {
+        ran = false;
+        for (const t of [...timers]) {
+          if (!t.cleared) {
+            t.cleared = true;
+            ran = true;
+            t.fn();
+          }
+        }
+      }
+    },
     emit(name, event) {
-      for (const fn of listeners.get(name) || []) fn(event);
+      const out = [];
+      for (const fn of listeners.get(name) || []) out.push(fn(event));
+      return Promise.all(out);
     }
   };
 }
@@ -273,4 +367,107 @@ test('data table paginates by default 10, supports 10/25/50/100, filters, resets
   assert.equal(swapped.reset.hidden, true);
   assert.equal(swapped.emptyFiltered.hidden, true);
   assert.equal(swapped.info.textContent, 'Showing 1 to 10 of 30');
+});
+
+test('CSS build quotes Tailwind content glob and includes utilities across all templates', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.match(pkg.scripts.build, /--content\s+["']src\/templates\/\*\*\/\*\.html["']/);
+
+  const css = readFileSync(new URL('../src/static/css/app.css', import.meta.url), 'utf8');
+  for (const token of [
+    '.toast-stack',
+    '.toast-success',
+    '.toast-error',
+    '.dialog-head',
+    '.copy-field',
+    '.report-toolbar',
+    '.report-summary',
+    '.table-controls',
+    '.table-filters',
+    '.manual-form',
+    '.cell-actions-grid',
+    '.max-w-sm{',
+    '.w-full{',
+    '.py-4{',
+    '.mt-3{',
+    '.lg\\:grid-cols-2{'
+  ]) {
+    assert.equal(css.includes(token), true, `Expected compiled CSS to contain ${token}`);
+  }
+});
+
+test('custom top-center toast renders variants, caps stack, dismisses, and restores flash notices', async () => {
+  const root = makeEl('body');
+  const host = makeEl('div', { id: 'notice', classes: ['toast-stack'], hidden: true });
+  root.append(host);
+
+  const app = mountApp(root, '/admin/settings', {
+    storage: { hadirkan_toast: JSON.stringify({ text: 'Settings saved.', type: 'success' }) }
+  });
+
+  // Flash toast consumed automatically on mount
+  assert.equal(app.store.has('hadirkan_toast'), false);
+  assert.equal(host.hidden, false);
+  assert.equal(host.children.length, 1);
+  assert.equal(host.children[0].className, 'toast toast-success');
+  assert.equal(host.children[0].getAttribute('role'), 'status');
+
+  // Error toast uses alert role and caps stack at 3 items
+  app.ctx.notice('First warning', 'warning');
+  app.ctx.notice('Network failed', 'error');
+  app.ctx.notice('Newest info', 'info');
+  assert.equal(host.children.length, 3);
+  assert.equal(host.children[1].className, 'toast toast-error');
+  assert.equal(host.children[1].getAttribute('role'), 'alert');
+  assert.equal(host.children[1].getAttribute('aria-live'), 'assertive');
+
+  // Manual dismiss removes toast and hides host once empty
+  const dismissBtn = host.children[0].children.find(c => 'toastDismiss' in c.dataset);
+  await app.emit('click', { target: dismissBtn });
+  app.flushTimers();
+  assert.equal(host.children.length, 0);
+  assert.equal(host.hidden, true);
+});
+
+test('custom confirm dialog replaces native confirm for delete and flashes toast on completion', async () => {
+  const root = makeEl('body');
+  const host = makeEl('div', { id: 'notice', classes: ['toast-stack'], hidden: true });
+  const confirmDialog = makeEl('dialog', { id: 'confirm-dialog' });
+  const title = makeEl('h2', { id: 'confirm-title' });
+  const msg = makeEl('p', { dataset: { confirmMessage: '' } });
+  const cancelBtn = makeEl('button', { dataset: { confirmCancel: '' } });
+  const okBtn = makeEl('button', { dataset: { confirmOk: '' } });
+  confirmDialog.append(title, msg, cancelBtn, okBtn);
+  const delBtn = makeEl('button', { dataset: { delete: '/api/admin/employees/e1', deleteName: 'Siti' } });
+  root.append(host, confirmDialog, delBtn);
+
+  const app = mountApp(root, '/admin/employees');
+  const pending = app.emit('click', { target: delBtn });
+  assert.equal(confirmDialog.open, true);
+  assert.match(msg.textContent, /Siti/);
+  assert.equal(okBtn.className, 'danger-solid');
+
+  okBtn.dispatch('click', {});
+  await pending;
+  assert.equal(confirmDialog.open, false);
+  assert.deepEqual(app.requests, [{ url: '/api/admin/employees/e1', method: 'DELETE' }]);
+  assert.equal(app.reloads, 1);
+  assert.match(app.store.get('hadirkan_toast') || '', /Record deleted/);
+});
+
+test('copy field button writes secret to clipboard and triggers top-center success toast', async () => {
+  const root = makeEl('body');
+  const host = makeEl('div', { id: 'notice', classes: ['toast-stack'], hidden: true });
+  const dlg = makeEl('dialog', { id: 'credentials', open: true });
+  const input = makeEl('input', { name: 'secret_key', value: 'TOPSECRET123' });
+  const copyBtn = makeEl('button', { textContent: 'Copy', dataset: { copyField: 'secret_key', copyLabel: 'Secret key' } });
+  dlg.append(input, copyBtn);
+  root.append(host, dlg);
+
+  const app = mountApp(root, '/admin/devices');
+  await app.emit('click', { target: copyBtn });
+  assert.deepEqual(app.copied, ['TOPSECRET123']);
+  assert.equal(copyBtn.textContent, 'Copied');
+  assert.equal(host.hidden, false);
+  assert.equal(host.children[0].className, 'toast toast-success');
 });

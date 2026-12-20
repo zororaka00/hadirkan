@@ -1,7 +1,7 @@
 {
   "name": "hadirkan-ui",
   "private": true,
-  "scripts": {"build": "node scripts/vendor.mjs && tailwindcss -i styles.css -o src/static/css/app.css --content src/templates/**/*.html --minify"},
+  "scripts": {"build": "node scripts/vendor.mjs && tailwindcss -i styles.css -o src/static/css/app.css --content \"src/templates/**/*.html\" --minify"},
   "dependencies": {"alpinejs": "3.17.6", "htmx.org": "2.0.11"},
   "devDependencies": {"tailwindcss": "3.4.17"}
 }

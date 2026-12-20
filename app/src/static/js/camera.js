@@ -10,6 +10,9 @@
   const clock = new Intl.DateTimeFormat('en-GB', {
     timeZone: timezone, dateStyle: 'medium', timeStyle: 'medium'
   });
+  const shortClock = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone, month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+  });
   function stop() {
     video.srcObject?.getTracks().forEach(track => track.stop());
     video.srcObject = null;
@@ -39,6 +42,7 @@
       stop();
       hint.textContent = 'Allow camera access in your browser and open the secure HTTPS page.';
       retry.hidden = false;
+      if (typeof notice === 'function') notice('Camera permission required. Allow access or enter code manually.', 'warning');
     }
   }
   function capture() {
@@ -72,7 +76,9 @@
       token = '';
       stop();
       const label = row.type === 'CHECK_IN' ? 'Clocked in' : 'Clocked out';
-      const date = clock.format(new Date(row.recorded_at));
+      const rowLabel = row.type === 'CHECK_IN' ? 'Check In' : 'Check Out';
+      const stamp = new Date(row.recorded_at);
+      const date = clock.format(stamp);
       find('#capture').hidden = true;
       find('#success').hidden = false;
       find('#success h2').textContent = '✓ ' + label;
@@ -80,9 +86,20 @@
       find('.empty')?.remove();
       const item = document.createElement('li');
       item.className = 'line';
-      item.textContent = label + ' · ' + date;
+      if (typeof item.append === 'function') {
+        const left = document.createElement('span');
+        left.textContent = rowLabel;
+        const right = document.createElement('time');
+        right.className = 'sub';
+        right.textContent = shortClock.format(stamp).replace(', ', ' · ');
+        item.append(left, right);
+      } else {
+        item.textContent = label + ' · ' + date;
+      }
       find('#history').prepend(item);
+      if (typeof notice === 'function') notice(label + ' recorded.', 'success');
     } catch (error) {
+      if (typeof notice === 'function') notice(error.message, 'error');
       if ([400,409,429].includes(error.status)) return scan(error.message);
       if (error.status === 401) return location.replace('/login');
       hint.textContent = error.message;
@@ -90,6 +107,8 @@
     }
   };
   retry.onclick = start;
+  const manualSwitch = find('#manual-switch');
+  if (manualSwitch) manualSwitch.onclick = () => scan();
   find('#manual').onsubmit = event => {
     event.preventDefault();
     token = event.target.elements.token.value;

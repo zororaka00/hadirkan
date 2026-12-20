@@ -1,5 +1,5 @@
 {% extends 'admin/layout.html' %}
-{% from '_macros.html' import secret_toggle %}
+{% from '_macros.html' import secret_toggle, dialog_close %}
 {% block content %}
 <div class="grid lg:grid-cols-2 gap-5 items-start">
 <div class="space-y-5">
@@ -7,13 +7,12 @@
 <form method="post" data-api="/api/admin/settings" data-method="PATCH">
 <label>Name<input name="name" required value="{{ user.shop }}"></label>
 <label>Workspace Slug<input name="slug" required pattern="[a-z0-9\-]+" value="{{ user.slug }}"></label>
-<label>Time Zone<input name="timezone" required value="{{ user.timezone }}" placeholder="Asia/Jakarta"></label>
-<button class="primary">Save Workspace</button></form></section>
-<section class="panel"><h3>Shift</h3>
-{% for s in shifts %}<div class="line"><span>{{ s.name }}<small class="block">{{ s.start_time.strftime('%H:%M') }} to {{ s.end_time.strftime('%H:%M') }} · {{ s.late_tolerance_min }} min grace</small></span>
-<div class="flex flex-wrap gap-2"><button data-open="shift" data-record='{{ s|tojson }}'>Edit</button>
-<button class="danger" data-delete="/api/admin/shifts/{{ s.id }}">Delete</button></div></div>{% endfor %}
-<button data-open="shift" class="mt-4">+ Add Shift</button></section>
+<label>Time Zone<select name="timezone" required>{% for zone in zones %}<option value="{{ zone }}"{% if zone == user.timezone %} selected{% endif %}>{{ zone }}</option>{% endfor %}</select></label>
+<div class="form-actions"><button class="primary">Save Workspace</button></div></form></section>
+<section class="panel"><div class="head-inline"><h3>Shift</h3><button type="button" data-open="shift">+ Add Shift</button></div>
+{% for s in shifts %}<div class="line shift-row"><div class="shift-info"><strong>{{ s.name }}</strong><small class="block">{{ s.start_time.strftime('%H:%M') }} to {{ s.end_time.strftime('%H:%M') }} · {{ s.late_tolerance_min }} min grace</small></div>
+<div class="shift-actions"><button type="button" data-open="shift" data-record='{{ s|tojson }}'>Edit</button>
+<button type="button" class="danger" data-delete="/api/admin/shifts/{{ s.id }}" data-delete-name="{{ s.name }}">Delete</button></div></div>{% else %}<p class="sub">Add a shift to track late arrival and work hour.</p>{% endfor %}</section>
 </div>
 <section class="panel"><h3>Telegram Alert</h3>
 <p class="sub">Only send photo with staff consent. Telegram will receive a copy of each attachment.</p>
@@ -22,14 +21,17 @@
 <label>Chat ID<input name="telegram_chat_id" value="{{ org.telegram_chat_id or '' }}"></label>
 <label class="check"><input type="checkbox" name="telegram_notify_enabled" {% if org.telegram_notify_enabled %}checked{% endif %}> Enable Alert</label>
 <label class="check"><input type="checkbox" name="telegram_send_selfie" {% if org.telegram_send_selfie %}checked{% endif %}> Attach Selfie</label>
-<div class="flex flex-wrap gap-2"><button class="primary">Save Alert</button> <button type="button" data-test>Test Connection</button></div>
+<div class="form-actions"><button class="primary">Save Alert</button><button type="button" data-test>Test Connection</button></div>
 </form></section></div>
-<dialog id="shift"><h2>Shift Info</h2>
+<dialog id="shift" data-title-add="Add Shift" data-title-edit="Edit Shift">
+<div class="dialog-head"><h2 data-dialog-title>Shift Info</h2>{{ dialog_close('Close shift dialog') }}</div>
 <form method="post" data-api="/api/admin/shifts">
 <label>Name<input name="name" maxlength="100" required></label>
+<div class="pair">
 <label>Start Time<input type="time" name="start_time" required></label>
 <label>End Time<input type="time" name="end_time" required></label>
+</div>
 <label>Grace Period (min)<input type="number" name="late_tolerance_min" min="0" max="1440" required value="10"></label>
-<div class="flex flex-wrap gap-2"><button class="primary">Save Shift</button> <button type="button" data-close>Cancel</button></div>
+<div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save Shift</button></div>
 </form></dialog>
 {% endblock %}

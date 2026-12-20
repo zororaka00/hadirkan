@@ -3,12 +3,12 @@
 {% for label,value in [('Clock In',metrics.arrivals),('Clock Out',metrics.departures),('Late',metrics.late)] %}
 <div class="metric"><span>{{ label }}</span><strong>{{ value }}</strong></div>
 {% endfor %}</div>
-<section class="panel mb-5"><header class="line"><h3>Counter Status</h3><a href="/admin/devices">Manage Device</a></header>
-{% for d in devices %}<div class="line"><span>{{ d.name }} · {{ d.local_ip or 'No address yet' }}</span><span class="pill {{ 'ok' if d.online else '' }}">{{ 'Online' if d.online else ('Offline' if d.is_active else 'Inactive') }}</span></div>
+<section class="panel mb-5"><div class="head-inline"><h3>Counter Status</h3><a href="/admin/devices">Manage Device</a></div>
+{% for d in devices %}<div class="line status-row"><div class="status-info"><strong>{{ d.name }}</strong><small class="block">{{ d.local_ip or 'No address yet' }}</small></div><span class="pill {{ 'ok' if d.online else '' }}">{{ 'Online' if d.online else ('Offline' if d.is_active else 'Inactive') }}</span></div>
 {% else %}<p class="sub">Add a device to check connection status.</p>{% endfor %}
 </section>
 <section class="panel">
-<div class="head-inline"><h3>Today Activity</h3><span class="sub">Time zone: {{ user.timezone }}</span></div>
+<div class="head-inline"><h3>Today Activity</h3><div class="meta-inline"><span class="live-dot" aria-hidden="true"></span><span class="sub">Auto refresh 30s · {{ user.timezone }}</span></div></div>
 <div class="table-box" data-table="activity" data-default-size="10">
 <div class="table-controls">
 <label class="table-search"><span class="sr-only">Search activity</span><input type="search" data-table-search placeholder="Search employee or counter"></label>
@@ -39,7 +39,7 @@
 <td data-label="Time">{{ r.recorded_at.strftime('%H:%M') }}</td>
 <td data-label="Action"><span class="action-cell">{{ r.type.replace('_',' ').title() }}{% if r.late_minutes %} <span class="pill">{{ r.late_minutes }} min late</span>{% endif %}</span></td>
 <td data-label="Counter">{{ r.device }}</td>
-<td data-label="Selfie" class="cell-actions"><button type="button" data-photo="{{ r.id }}">View</button></td>
+<td data-label="Selfie" class="cell-actions"><button type="button" data-photo="{{ r.id }}" data-photo-name="{{ r.name }}" data-photo-meta="{{ r.type.replace('_',' ').title() }} · {{ r.recorded_at.strftime('%H:%M') }} · {{ r.device }}">View</button></td>
 </tr>
 {% else %}<tr data-empty-initial><td colspan="5" class="empty-cell">No attendance recorded today.</td></tr>{% endfor %}
 <tr data-empty-filtered hidden><td colspan="5" class="empty-cell">No matching record found.</td></tr>

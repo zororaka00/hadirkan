@@ -104,6 +104,7 @@ async def admin(request, conn, user, data):
         if request.headers.get("hx-request") == "true":
             return render("admin/activity.html", **context)
     if page == "settings":
+        context["zones"] = sorted(available_timezones())
         context["org"] = await one(
             conn,
             """SELECT telegram_bot_token_enc IS NOT NULL AS configured,

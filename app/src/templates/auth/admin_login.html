@@ -3,7 +3,7 @@
 {% block body %}
 <main class="login">
 <section class="intro admin-intro">
-{{ logo() }}
+{{ logo('/admin/login') }}
 <div>
 <svg class="overview" width="132" height="96" viewBox="0 0 132 96" fill="none" aria-hidden="true">
 <rect x="2" y="2" width="128" height="92" rx="14" stroke="currentColor" stroke-width="4"/>
@@ -16,7 +16,7 @@
 <small>Workspace Administration</small>
 </section>
 <section class="entry">
-<div class="w-full max-w-sm mx-auto">
+<div class="w-full max-w-sm mx-auto auth-card">
 <p class="eyebrow">Management Portal</p>
 <h2>Admin Login</h2><p class="sub">Use your administrator email and password.</p>
 <form method="post" data-api="/api/auth/admin/login">

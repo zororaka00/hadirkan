@@ -1,8 +1,17 @@
 {% extends 'admin/layout.html' %}
-{% from '_macros.html' import secret_toggle, table_pager %}
+{% from '_macros.html' import secret_toggle, dialog_close, table_pager %}
 {% block tools %}<button class="primary" data-open="employee">+ Add Employee</button>{% endblock %}
 {% block content %}
+{% set active_count = employees|selectattr('is_active')|list|length %}
+{% set inactive_count = employees|length - active_count %}
 <section class="panel">
+{% if employees %}
+<div class="panel-meta">
+<span class="meta-chip">{{ employees|length }} Total</span>
+<span class="meta-chip ok">{{ active_count }} Active</span>
+{% if inactive_count > 0 %}<span class="meta-chip warn">{{ inactive_count }} Inactive</span>{% endif %}
+</div>
+{% endif %}
 <div class="table-box" data-table="employees" data-default-size="10">
 <div class="table-controls">
 <label class="table-search"><span class="sr-only">Search employee</span><input type="search" data-table-search placeholder="Search name or phone"></label>
@@ -29,7 +38,7 @@
 <td data-label="Status"><span class="pill {{ 'ok' if r.is_active else '' }}">{{ 'Active' if r.is_active else 'Inactive' }}</span></td>
 <td data-label="Action" class="cell-actions">
 <button type="button" data-open="employee" data-record='{{ r|tojson }}'>Edit / PIN</button>
-<button type="button" class="danger" data-delete="/api/admin/employees/{{ r.id }}">Delete</button></td>
+<button type="button" class="danger" data-delete="/api/admin/employees/{{ r.id }}" data-delete-name="{{ r.name }}">Delete</button></td>
 </tr>
 {% else %}<tr data-empty-initial><td colspan="5" class="empty-cell">Add your first employee to assign a shift and PIN.</td></tr>{% endfor %}
 <tr data-empty-filtered hidden><td colspan="5" class="empty-cell">No matching record found.</td></tr>
@@ -37,8 +46,8 @@
 {{ table_pager() }}
 </div>
 </section>
-<dialog id="employee">
-<h2>Employee Info</h2>
+<dialog id="employee" data-title-add="Add Employee" data-title-edit="Edit Employee">
+<div class="dialog-head"><h2 data-dialog-title>Employee Info</h2>{{ dialog_close('Close employee dialog') }}</div>
 <form method="post" data-api="/api/admin/employees">
 <label>Name<input name="name" required maxlength="150"></label>
 <label>Phone<input name="phone" type="tel" required pattern="[+]?[0-9]{3,31}"></label>
@@ -47,6 +56,6 @@
 <label>6 Digit PIN<span class="secret-field"><input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="new-password">{{ secret_toggle('Show PIN') }}</span></label>
 <small>When editing, leave blank to keep the current PIN.</small>
 <label class="check"><input name="is_active" type="checkbox" checked> Active</label>
-<div class="flex flex-wrap gap-2"><button class="primary">Save Employee</button> <button type="button" data-close>Cancel</button></div>
+<div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save Employee</button></div>
 </form></dialog>
 {% endblock %}

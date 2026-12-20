@@ -1,5 +1,5 @@
 {% extends 'admin/layout.html' %}
-{% from '_macros.html' import table_pager %}
+{% from '_macros.html' import dialog_close, table_pager %}
 {% block tools %}<button class="primary" data-open="device">+ Add Device</button>{% endblock %}
 {% block content %}
 <section class="panel">
@@ -16,36 +16,43 @@
 <button type="button" class="quiet table-reset" data-table-reset hidden>Reset</button>
 </div>
 </div>
-<div class="scroll table-wrap"><table class="data-table"><thead><tr><th>Counter</th><th>Code</th><th>Local IP</th><th>Status</th><th>Last Heartbeat</th><th>Action</th></tr></thead>
+<div class="scroll table-wrap"><table class="data-table"><thead><tr><th>Counter</th><th>Local IP</th><th>Status</th><th>Last Heartbeat</th><th>Action</th></tr></thead>
 <tbody>{% for d in devices %}{% set status = 'Online' if d.online else ('Offline' if d.is_active else 'Inactive') %}
 <tr data-row data-search="{{ (d.name ~ ' ' ~ d.device_code ~ ' ' ~ (d.local_ip or ''))|lower }}" data-status="{{ status }}">
-<td data-label="Counter" class="cell-primary">{{ d.name }}</td>
-<td data-label="Code">{{ d.device_code }}</td>
+<td data-label="Counter" class="cell-primary cell-counter"><span class="cell-title">{{ d.name }}</span><small class="cell-sub">{{ d.device_code }}</small></td>
 <td data-label="Local IP">{{ d.local_ip or 'Waiting for IP' }}</td>
 <td data-label="Status"><span class="pill {{ 'ok' if d.online else '' }}">{{ status }}</span></td>
 <td data-label="Last Heartbeat">{{ d.last_seen_at.astimezone(now.tzinfo).strftime('%d %b, %H:%M') if d.last_seen_at else 'Never' }}</td>
-<td data-label="Action" class="cell-actions">
+<td data-label="Action" class="cell-actions cell-actions-grid">
 <button type="button" class="primary" data-qr="{{ d.id }}" data-ip="{{ d.local_ip }}" data-name="{{ d.name }}" {% if not d.local_ip %}disabled{% endif %}>Print QR</button>
 <button type="button" data-open="device" data-record='{{ d|tojson }}'>Edit</button>
 <button type="button" data-rotate="{{ d.id }}">Rotate Secret</button>
-<button type="button" class="danger" data-delete="/api/admin/devices/{{ d.id }}">Delete</button>
+<button type="button" class="danger" data-delete="/api/admin/devices/{{ d.id }}" data-delete-name="{{ d.name }}">Delete</button>
 </td>
 </tr>
-{% else %}<tr data-empty-initial><td colspan="6" class="empty-cell">Add a counter to generate a setup code and secret key.</td></tr>{% endfor %}
-<tr data-empty-filtered hidden><td colspan="6" class="empty-cell">No matching record found.</td></tr>
+{% else %}<tr data-empty-initial><td colspan="5" class="empty-cell">Add a counter to generate a setup code and secret key.</td></tr>{% endfor %}
+<tr data-empty-filtered hidden><td colspan="5" class="empty-cell">No matching record found.</td></tr>
 </tbody></table></div>
 {{ table_pager() }}
 </div>
 </section>
-<dialog id="device"><h2>Counter Info</h2>
+<dialog id="device" data-title-add="Add Device" data-title-edit="Edit Device">
+<div class="dialog-head"><h2 data-dialog-title>Counter Info</h2>{{ dialog_close('Close device dialog') }}</div>
 <form method="post" data-api="/api/admin/devices">
 <label>Name<input name="name" required maxlength="120" placeholder="Front counter"></label>
 <label>Device Code<input name="device_code" pattern="[a-zA-Z0-9_\-]+" maxlength="64" placeholder="Generate automatically"></label>
 <label>Local IP<input name="local_ip" placeholder="Use the reported LAN address"></label>
 <label class="check"><input type="checkbox" checked name="is_active"> Active</label>
-<div class="flex flex-wrap gap-2"><button class="primary">Save Device</button> <button type="button" data-close>Cancel</button></div></form></dialog>
-<dialog id="sticker" class="text-center"><h2>{{ user.shop }}</h2>
-<p>Join shop WiFi and scan to clock in or out.</p>
+<div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save Device</button></div>
+</form></dialog>
+<dialog id="sticker" class="text-center">
+<div class="dialog-head"><h2>{{ user.shop }}</h2>{{ dialog_close('Close QR dialog') }}</div>
+<p class="sub">Join shop WiFi and scan to clock in or out.</p>
 <img class="mx-auto" alt="Counter QR code"><strong></strong>
-<div class="mt-5 flex justify-center gap-2"><button class="primary" data-print>Print</button> <button type="button" data-close>Close</button></div></dialog>
+<div class="dialog-foot dialog-foot-center">
+<a class="button" data-qr-download download>Download QR</a>
+<button class="primary" data-print>Print</button>
+<button type="button" data-close>Close</button>
+</div>
+</dialog>
 {% endblock %}
