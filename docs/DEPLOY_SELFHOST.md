@@ -18,11 +18,21 @@ attendance.example.com {
     request_body {
         max_size 220KB
     }
-    reverse_proxy 127.0.0.1:8080
+    reverse_proxy 127.0.0.1:8080 {
+        header_up X-Real-IP {remote_host}
+    }
 }
 ```
 
 Allow HTTPS from the counter to the server and keep the counter's HTTP service private. Use a trusted certificate chain supported by the firmware. Verify sign-in from a phone before printing stickers. The app keeps Secure cookies in all environments.
+
+## Proxy and readiness
+
+Use a direct connection from the trusted reverse proxy to the app. The Caddy example overwrites X-Real-IP with the address of the connecting client. In `app/.env`, set `TRUSTED_PROXIES` to the immediate proxy address as seen by the app. With Docker this may be a bridge gateway. Separate multiple IPs or CIDR ranges with spaces. Keep the app port private. Leave the setting empty if the proxy does not overwrite X-Real-IP. Empty uses only the direct peer, so all users behind one proxy may share a quota.
+
+Each worker limits requests per client IP over 60 seconds. Login and account edits share 60 requests, session checks and logout share 180, setup accepts 20, and device heartbeats accept 180. These in-memory limits reset on restart. For multiple workers or replicas, enforce a shared limit at your entry proxy as well.
+
+The image checks `GET /health`. Expect HTTP 503 until migrations are ready and HTTP 200 with `{"status":"ok"}` after a successful database query. Schema compatibility is checked at startup and retried while pending. Use `docker compose ps` to check health. Run migrations before opening traffic. The database has a separate health check.
 
 ## Create the workspace
 
@@ -30,7 +40,7 @@ Open your HTTPS origin. While no administrator exists, the site redirects to `/s
 
 1. Enter the main branch name and a unique branch code of 1 to 100 lowercase letters, digits or hyphens. This code is the workspace slug used by employees.
 2. Select the IANA time zone for attendance and reports. The default is `Asia/Jakarta`.
-3. Enter the owner's email address and the same password twice. Use 12 to 256 characters. Enter the setup token if prompted.
+3. Enter the owner's name, email address and the same password twice. Use 12 to 256 characters. Enter the setup token if prompted.
 4. Select **Create workspace**. The site signs you into the dashboard. A second submission cannot create another owner. You can remove the setup token from `app/.env` after setup and recreate the app container. This does not reopen setup.
 
 Return to `/admin/login` with your email and password. Employees use `/login` with their branch code, phone number and PIN. Keep Secure cookies enabled. If your browser rejects the cookie after registration, the account already exists. Correct the HTTPS origin and sign in as the administrator.
@@ -45,7 +55,7 @@ docker compose exec app python scripts/migrate.py up
 docker compose exec app python scripts/migrate.py status
 ```
 
-Check for both `0004_admin_branches APPLIED` and `0005_admin_roles APPLIED`. Sign in at `/admin/login` with the original owner account. Confirm **Super Admin** appears in the menu and the original workspace appears as **Main** in **Branch**. The workspace slug is now labeled **Branch Code**. Employee PINs and device configuration remain valid. There is no need to repeat setup.
+Check for `0004_admin_branches APPLIED`, `0005_admin_roles APPLIED` and `0006_operations APPLIED`. Confirm the app is healthy. Migration 0006 adds the audit log, branch archives, manual clock outs and photo expiry. The migration does not remove photos. Sign in at `/admin/login` with the original owner account. Confirm **Super Admin** appears in the menu and the original workspace appears as **Main** in **Branch**. The workspace slug is now labeled **Branch Code**. Employee PINs and device configuration remain valid. There is no need to repeat setup.
 
 Migration 0005 treats each legacy administrator as an independent Super Admin. Each keeps their original workspace and additional branch grants. If you used custom SQL to add administrators before upgrading, review those accounts first. The migration cannot identify staff accounts you created outside the application. Integrations that check login or session responses must recognize `SUPER_ADMIN` as well as `ADMIN`.
 
@@ -53,7 +63,17 @@ Use **Branch** → **Add Branch** for each additional workspace under this login
 
 Use **Admin** → **Add Admin** to delegate existing branches. An admin account can cover one or more branches. See [Assign admin access](../README.md#assign-admin-access). To verify, sign in as a delegated admin in a separate browser session and check **Branch**. Only their assignments should be visible. The **Admin** menu and **Add Branch** button should be absent.
 
-Migration 0005 blocks rollback while any delegated account exists, including inactive accounts. Older releases would give them owner rights. Migration 0004 also blocks rollback while branch grants exist. For a full rollback, use matching application and database backups and account for any new attendance data first.
+Migration 0006 refuses rollback if it would discard audit history, archived branches, manual attendance or photo expiry records. Migration 0005 blocks rollback while any delegated account exists, including inactive accounts. Older releases would give them owner rights. Migration 0004 also blocks rollback while branch grants exist. For a full rollback, use matching application and database backups and account for any new attendance data first.
+
+## Account recovery
+
+Use **My Account** when signed in. For emergency recovery, run the following in a trusted interactive server terminal. It prompts for the admin email and the new password twice without putting the password on the command line.
+
+```sh
+docker compose exec app python scripts/reset_password.py
+```
+
+Recovery clears the login lock, expires previous sessions and logs the recovery. It preserves account status and branch access.
 
 ## CLI alternatives
 
@@ -93,7 +113,7 @@ The default `S3_SERVE_MODE=presigned` redirects authorized admins to a temporary
 
 1. Use [BotFather](https://t.me/BotFather) to create a bot with `/newbot`. Keep the issued token private.
 2. Start a private conversation with the bot or add it to a restricted admin group. Send the bot a command in that chat. Read the numeric `message.chat.id` through the [Bot API getUpdates method](https://core.telegram.org/bots/api#getupdates) from a trusted environment. Avoid exposing tokens in browser history or logs. If a webhook is configured, use the existing receiver.
-3. Save the token and chat ID under **Settings**. Click **Test saved settings**. Enable notifications and save again. Clear **Attach selfie** for text-only alerts.
+3. Save the token and chat ID under **Setting**. Click **Test Connection**. Enable notifications and save again. Clear **Attach Selfie** for text-only alerts.
 4. Review group membership and staff consent before enabling photo alerts. Telegram receives a separate copy and has its own retention rules. A failed notification does not undo attendance. Delivery is best effort. Never use Telegram as the only archive.
 
 ## Browser installer
@@ -110,5 +130,17 @@ Open [the local installer](http://localhost:8090/) in a supported desktop browse
 
 - Run `docker compose exec app python scripts/migrate.py status` to check schema state. Back up the database and images before upgrades. Rebuild and run migrations before accepting traffic.
 - From `app/`, use `python scripts/migrate.py down --steps 1` only after a backup. `down --all` removes the application schema and its records. It is intended for disposable databases.
-- Keep database access, device credentials and storage keys private. Use a documented photo retention schedule, restrict manager accounts and periodically check backups. The app does not automatically delete old photos.
+- Keep database access, device credentials and storage keys private. Use a documented photo retention schedule, restrict manager accounts and periodically check backups. Automatic photo expiry is off by default.
 - For local development use Python 3.12, Node 22 and uv. Set DATABASE_URL to a local database, install dependencies as described in the README and run `uv run python src/main.py --log-level WARNING` from `app/`.
+
+## Photo retention
+
+The default `SELFIE_RETENTION_DAYS=0` keeps automatic deletion off. Review your retention policy and backups first. For example, preview how many images are older than 90 days with the following read only command.
+
+```sh
+docker compose exec app python scripts/retention.py --days 90
+```
+
+Adding `--apply` permanently deletes matching images from their original storage. A positive `SELFIE_RETENTION_DAYS` in `app/.env` applies automatic deletion on startup with a ready database and every 24 hours thereafter. Recreate the app container after changing it. This affects all branches including archived ones. Keep both storage backends accessible if you changed drivers.
+
+The job keeps attendance records and worked hours. It clears the image reference after successful deletion and retries failed entries on a later run. Backups, versioned object history and Telegram copies have separate lifetimes.

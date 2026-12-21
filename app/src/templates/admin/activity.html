@@ -8,25 +8,25 @@
 {% else %}<p class="sub">Add a device to check connection status.</p>{% endfor %}
 </section>
 <section class="panel">
-<div class="head-inline"><h3>Today Activity</h3><div class="meta-inline"><span class="live-dot" aria-hidden="true"></span><span class="sub">Auto refresh 30s · {{ user.timezone }}</span></div></div>
+<div class="head-inline"><h3>Today Activity</h3><a href="/admin/history?branch={{ user.organization_id }}">View History</a><div class="meta-inline"><span class="live-dot" aria-hidden="true"></span><span class="sub">Auto refresh 30s · {{ user.timezone }}</span></div></div>
 <div class="table-box" data-table="activity" data-default-size="10">
 <div class="table-controls">
 <label class="table-search"><span class="sr-only">Search activity</span><input type="search" data-table-search placeholder="Search employee or counter"></label>
 <div class="table-filters">
 <select data-table-filter="action" aria-label="Filter by action">
-<option value="">All Action</option>
+<option value="">Any Action</option>
 <option value="CHECK_IN">Check In</option>
 <option value="CHECK_OUT">Check Out</option>
 </select>
 <select data-table-filter="status" aria-label="Filter by status">
-<option value="">All Status</option>
+<option value="">Any Status</option>
 <option value="ontime">On Time</option>
 <option value="late">Late</option>
 </select>
 {% if devices %}
 <select data-table-filter="counter" aria-label="Filter by counter">
-<option value="">All Counter</option>
-{% for d in devices %}<option value="{{ d.name }}">{{ d.name }}</option>{% endfor %}
+<option value="">Any Counter</option>
+{% for d in devices %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}
 </select>
 {% endif %}
 <button type="button" class="quiet table-reset" data-table-reset hidden>Reset</button>
@@ -34,12 +34,12 @@
 </div>
 <div class="scroll table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Time</th><th>Action</th><th>Counter</th><th>Selfie</th></tr></thead>
 <tbody>{% for r in rows %}
-<tr data-row data-search="{{ (r.name ~ ' ' ~ r.device ~ ' ' ~ r.type.replace('_',' '))|lower }}" data-action="{{ r.type }}" data-status="{{ 'late' if r.late_minutes else 'ontime' }}" data-counter="{{ r.device }}">
+<tr data-row data-search="{{ (r.name ~ ' ' ~ r.device ~ ' ' ~ r.type.replace('_',' '))|lower }}" data-action="{{ r.type }}" data-status="{{ 'late' if r.late_minutes else ('ontime' if r.type=='CHECK_IN' else '') }}" data-counter="{{ r.device_id }}">
 <td data-label="Employee" class="cell-primary">{{ r.name }}</td>
 <td data-label="Time">{{ r.recorded_at.strftime('%H:%M') }}</td>
 <td data-label="Action"><span class="action-cell">{{ r.type.replace('_',' ').title() }}{% if r.late_minutes %} <span class="pill">{{ r.late_minutes }} min late</span>{% endif %}</span></td>
 <td data-label="Counter">{{ r.device }}</td>
-<td data-label="Selfie" class="cell-actions"><button type="button" data-photo="{{ r.id }}" data-photo-name="{{ r.name }}" data-photo-meta="{{ r.type.replace('_',' ').title() }} · {{ r.recorded_at.strftime('%H:%M') }} · {{ r.device }}">View</button></td>
+<td data-label="Selfie" class="cell-actions">{% if r.has_photo %}<button type="button" data-photo="{{ r.id }}" data-photo-name="{{ r.name }}" data-photo-meta="{{ r.type.replace('_',' ').title() }} · {{ r.recorded_at.strftime('%H:%M') }} · {{ r.device }}">View</button>{% elif r.manual_entry %}Manual{% else %}Expired{% endif %}</td>
 </tr>
 {% else %}<tr data-empty-initial><td colspan="5" class="empty-cell">No attendance recorded today.</td></tr>{% endfor %}
 <tr data-empty-filtered hidden><td colspan="5" class="empty-cell">No matching record found.</td></tr>

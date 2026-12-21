@@ -10,7 +10,7 @@
 <label class="table-search"><span class="sr-only">Search branch</span><input type="search" data-table-search placeholder="Search name or branch code"></label>
 <div class="table-filters">
 <select data-table-filter="zone" aria-label="Filter by time zone">
-<option value="">All Time Zones</option>
+<option value="">Any Time Zone</option>
 {% for zone in branches|map(attribute='timezone')|unique|sort %}<option value="{{ zone }}">{{ zone }}</option>{% endfor %}
 </select>
 <button type="button" class="quiet table-reset" data-table-reset hidden>Reset</button>
@@ -31,6 +31,9 @@
 <a class="button primary" href="/admin/dashboard?branch={{ branch.id }}" aria-label="Open {{ branch.name }}">Open</a>
 {% endif %}
 <a class="button" href="/admin/settings?branch={{ branch.id }}" aria-label="Edit {{ branch.name }}">Edit</a>
+{% if is_owner and branches|length > 1 %}
+<button type="button" class="danger" data-archive="{{ branch.id }}" data-name="{{ branch.name }}">Archive</button>
+{% endif %}
 </div></td>
 </tr>
 {% endfor %}
@@ -39,6 +42,13 @@
 {{ table_pager() }}
 </div>
 </section>
+{% if is_owner and archived %}
+<section class="panel mt-5"><h3>Archived Branch</h3>
+<p class="sub">Attendance and access are paused. Restoring a branch keeps its history and resumes assigned access.</p>
+{% for b in archived %}<div class="line"><div><strong>{{ b.name }}</strong><small class="block">{{ b.slug }}</small></div>
+<button type="button" data-restore="{{ b.id }}" data-name="{{ b.name }}">Restore</button></div>{% endfor %}
+</section>
+{% endif %}
 {% if is_owner %}<dialog id="branch" aria-labelledby="branch-title">
 <div class="dialog-head"><h2 id="branch-title">Add Branch</h2>{{ dialog_close('Close branch dialog') }}</div>
 <p class="sub">The new branch will open with an empty workspace.</p>

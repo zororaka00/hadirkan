@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import logging
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from uuid import uuid4
@@ -7,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image
 
+import db
 from config import settings
 from db import many, one
 from security.dependencies import Problem
@@ -36,6 +38,8 @@ def lateness(local, shift):
     scheduled = datetime.combine(local.date(), start, local.tzinfo)
     if shift["end_time"] < start and local.time() <= shift["end_time"]:
         scheduled -= timedelta(days=1)
+    if local.tzinfo:
+        local, scheduled = local.astimezone(UTC), scheduled.astimezone(UTC)
     diff = int((local - scheduled).total_seconds() // 60)
     return diff if diff > shift["late_tolerance_min"] else 0
 
@@ -54,62 +58,88 @@ async def history(conn, user):
     return await many(
         conn,
         """SELECT a.id,type, recorded_at AT TIME ZONE %s AS recorded_at,late_minutes,
-        d.name AS device FROM attendances a JOIN devices d ON a.device_id=d.id
+        a.manual_entry,d.name AS device FROM attendances a JOIN devices d ON a.device_id=d.id
         WHERE a.user_id=%s AND a.organization_id=%s
         AND a.recorded_at>=date_trunc('month',now(),%s) ORDER BY a.recorded_at DESC""",
         (user["timezone"], user["id"], user["organization_id"], user["timezone"]),
     )
 
 
-async def submit(conn, user, token, encoded, agent):
+async def submit(user, token, encoded, agent):
     # Charge attempts outside the attendance transaction, including invalid codes.
-    allowed = await one(
-        conn,
-        """INSERT INTO submission_limits AS l(user_id,minute,attempts)
-        VALUES(%s,date_trunc('minute',now()),1)
-        ON CONFLICT(user_id) DO UPDATE SET minute=excluded.minute,
-            attempts=CASE WHEN l.minute=excluded.minute THEN l.attempts+1 ELSE 1 END
-        WHERE l.minute<>excluded.minute OR l.attempts<12 RETURNING attempts""",
-        (user["id"],),
-    )
+    async with db.pool.connection() as conn:
+        allowed = await one(
+            conn,
+            """INSERT INTO submission_limits AS l(user_id,minute,attempts)
+            VALUES(%s,date_trunc('minute',now()),1)
+            ON CONFLICT(user_id) DO UPDATE SET minute=excluded.minute,
+                attempts=CASE WHEN l.minute=excluded.minute THEN l.attempts+1 ELSE 1 END
+            WHERE l.minute<>excluded.minute OR l.attempts<12 RETURNING attempts""",
+            (user["id"],),
+        )
     if not allowed:
         raise Problem(429, "Too many attempts. Wait a minute and scan again.")
     photo, mime = await asyncio.to_thread(decode, encoded)
     org_id = user["organization_id"]
     driver = settings().storage_driver
+    async with db.pool.connection() as conn:
+        devices = await many(
+            conn,
+            "SELECT id,secret_key FROM devices WHERE organization_id=%s AND is_active",
+            (org_id,),
+        )
+        now = datetime.now(UTC)
+        matches = [
+            (d, w)
+            for d in devices
+            if (w := verify(d["secret_key"], token, int(now.timestamp()))) is not None
+        ]
+        if len(matches) != 1:
+            raise Problem(400, "Invalid or expired code. Scan the QR sticker again.")
+        candidate, window = matches[0]
+        if await one(
+            conn,
+            "SELECT FROM attendances WHERE user_id=%s AND device_id=%s AND token_window=%s",
+            (user["id"], candidate["id"], window),
+        ):
+            raise Problem(409, "Code already used. Scan the QR sticker again.")
     store = await asyncio.to_thread(backend, driver)
-    saved = False
+    ext = "jpg" if mime == "image/jpeg" else "webp"
+    key = f"orgs/{org_id}/{now.astimezone(ZoneInfo(user['timezone'])):%Y/%m}/{uuid4()}.{ext}"
+    await store.put(key, photo, mime)
     try:
-        async with conn.transaction():
+        async with db.pool.connection() as conn, conn.transaction():
+            org = await one(
+                conn,
+                "SELECT * FROM organizations WHERE id=%s AND archived_at IS NULL FOR SHARE",
+                (org_id,),
+            )
             shift = await one(
                 conn,
                 """SELECT s.start_time,s.end_time,s.late_tolerance_min FROM users u
-                LEFT JOIN shifts s ON u.shift_id=s.id WHERE u.id=%s AND u.is_active AND u.session_version=%s
-                FOR UPDATE OF u""",
-                (user["id"], user["session_version"]),
+                LEFT JOIN shifts s ON u.shift_id=s.id WHERE u.id=%s AND u.organization_id=%s
+                AND u.is_active AND u.session_version=%s FOR UPDATE OF u""",
+                (user["id"], org_id, user["session_version"]),
             )
-            if shift is None:
+            if not org or not shift:
                 raise Problem(401, "Please sign in again.")
-            org = await one(conn, "SELECT * FROM organizations WHERE id=%s", (org_id,))
-            devices = await many(
+            device = await one(
                 conn,
-                "SELECT * FROM devices WHERE organization_id=%s AND is_active FOR SHARE",
-                (org_id,),
+                """SELECT id,name FROM devices WHERE id=%s AND organization_id=%s
+                AND is_active AND secret_key=%s FOR SHARE""",
+                (candidate["id"], org_id, candidate["secret_key"]),
             )
-            now = datetime.now(UTC)
+            if not device:
+                raise Problem(409, "Counter changed. Scan again.")
+            if await one(
+                conn,
+                "SELECT FROM attendances WHERE user_id=%s AND recorded_at>=%s",
+                (user["id"], now),
+            ):
+                raise Problem(409, "Attendance changed. Refresh and try again.")
             local = now.astimezone(ZoneInfo(org["timezone"]))
-            matches = [
-                (d, w)
-                for d in devices
-                if (w := verify(d["secret_key"], token, int(now.timestamp()))) is not None
-            ]
-            if len(matches) != 1:
-                raise Problem(400, "Invalid or expired code. Re-scan QR sticker.")
-            device, window = matches[0]
             kind = await next_action(conn, user["id"], now)
             late = lateness(local, shift) if kind == "CHECK_IN" else 0
-            ext = "jpg" if mime == "image/jpeg" else "webp"
-            key = f"orgs/{org_id}/{local:%Y/%m}/{uuid4()}.{ext}"
             row = await one(
                 conn,
                 """INSERT INTO attendances(organization_id,user_id,device_id,type,
@@ -132,12 +162,20 @@ async def submit(conn, user, token, encoded, agent):
                 ),
             )
             if not row:
-                raise Problem(409, "Code already used. Re-scan QR sticker.")
-            await store.put(key, photo, mime)
-            saved = True
-    except Exception:
-        if saved:
-            await store.delete(key)
+                raise Problem(409, "Code already used. Scan the QR sticker again.")
+    except (Exception, asyncio.CancelledError):
+        try:
+            # If commit acknowledgement was lost, never delete a referenced image.
+            async with db.pool.connection() as conn:
+                linked = await one(
+                    conn,
+                    "SELECT 1 FROM attendances WHERE user_id=%s AND device_id=%s AND token_window=%s AND selfie_key=%s",
+                    (user["id"], candidate["id"], window, key),
+                )
+            if not linked:
+                await store.delete(key)
+        except Exception:
+            logging.getLogger(__name__).warning("Could not clean up pending selfie %s", key)
         raise
     notify(org, caption(kind, org["name"], user["name"], local, device["name"], late), photo, mime)
     return {

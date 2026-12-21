@@ -28,15 +28,29 @@ async def monthly(conn, user, month):
         lead(type) OVER seq AS next_type,lead(recorded_at) OVER seq AS checkout
         FROM attendances WHERE organization_id=%s AND recorded_at>=%s
         AND recorded_at < %s::timestamptz + interval '16 hours'
-        WINDOW seq AS (PARTITION BY user_id ORDER BY recorded_at)
+        WINDOW seq AS (PARTITION BY user_id ORDER BY recorded_at,id)
     )
-    SELECT u.name,u.phone,count(distinct (a.recorded_at AT TIME ZONE %s)::date) AS attendance_days,
+    SELECT u.name,u.phone,CASE WHEN u.is_active THEN 'Active' ELSE 'Inactive' END AS status,
+        count(a.user_id) FILTER (WHERE a.next_type IS DISTINCT FROM 'CHECK_OUT'
+            OR a.checkout-a.recorded_at>interval '16 hours') AS incomplete_shifts,
+        count(distinct (a.recorded_at AT TIME ZONE %s)::date) AS attendance_days,
         count(*) FILTER (WHERE a.is_late) AS late_count,coalesce(sum(a.late_minutes),0) AS late_minutes,
         round(coalesce(sum(EXTRACT(EPOCH FROM a.checkout-a.recorded_at))
           FILTER (WHERE next_type='CHECK_OUT' AND a.checkout-a.recorded_at<=interval '16 hours'),0)/3600,2)::float8 AS worked_hours
         FROM users u LEFT JOIN ordered a ON a.user_id=u.id AND a.type='CHECK_IN' AND a.recorded_at<%s
-        WHERE u.organization_id=%s AND u.role='EMPLOYEE' GROUP BY u.id ORDER BY u.name,u.id""",
-        (user["organization_id"], start, end, user["timezone"], end, user["organization_id"]),
+        WHERE u.organization_id=%s AND u.role='EMPLOYEE' AND (u.is_active OR EXISTS(
+            SELECT FROM attendances r WHERE r.user_id=u.id AND r.recorded_at>=%s AND r.recorded_at<%s))
+            GROUP BY u.id ORDER BY u.name,u.id""",
+        (
+            user["organization_id"],
+            start,
+            end,
+            user["timezone"],
+            end,
+            user["organization_id"],
+            start,
+            end,
+        ),
     )
 
 
@@ -47,10 +61,19 @@ def safe(value):
 
 
 def export(rows, fmt):
-    headers = ["Employee", "Phone", "Attendance days", "Late count", "Late minutes", "Worked hours"]
+    headers = [
+        "Employee",
+        "Phone",
+        "Attendance days",
+        "Late count",
+        "Late minutes",
+        "Worked hours",
+        "Incomplete shifts",
+        "Status",
+    ]
     values = [
         [
-            safe(row[key])
+            safe(row.get(key, "Active" if key == "status" else 0))
             for key in (
                 "name",
                 "phone",
@@ -58,6 +81,8 @@ def export(rows, fmt):
                 "late_count",
                 "late_minutes",
                 "worked_hours",
+                "incomplete_shifts",
+                "status",
             )
         ]
         for row in rows

@@ -1,7 +1,9 @@
 import asyncio
+import logging
 from abc import ABC, abstractmethod
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 
 import boto3
 from botocore.config import Config
@@ -43,8 +45,11 @@ class LocalStorage(StorageBackend):
                     photo.write(data)
                     photo.flush()
                 except OSError:
-                    photo.close()
-                    path.unlink(missing_ok=True)
+                    try:
+                        photo.close()
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        logging.getLogger(__name__).warning("Failed to clean up a partial selfie")
                     raise
 
         await asyncio.to_thread(write)
@@ -106,10 +111,21 @@ class S3Storage(StorageBackend):
         )
 
 
-@lru_cache
+_init_lock = Lock()
+
+
 def backend(driver):
+    with _init_lock:
+        return _backend(driver)
+
+
+@lru_cache
+def _backend(driver):
     if driver == "local":
         return LocalStorage(settings().local_storage_dir)
     if driver == "s3":
         return S3Storage(settings())
     raise ValueError("Unknown storage driver")
+
+
+backend.cache_clear = _backend.cache_clear

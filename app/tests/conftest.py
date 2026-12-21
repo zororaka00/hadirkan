@@ -42,7 +42,20 @@ def empty_portal(tmp_path, monkeypatch):
 
             backend.cache_clear()
             settings.cache_clear()
-            client = TestClient(app)
+            from security.throttle import buckets
+
+            buckets.clear()
+
+            class BrowserClient(TestClient):
+                def _execute(self, method, path, **kwargs):
+                    headers = kwargs.get("headers") or {}
+                    if self.same_origin and method != "GET" and path != "/api/devices/heartbeat":
+                        kwargs["headers"] = {"Origin": settings().public_origin, **headers}
+                    return super()._execute(method, path, **kwargs)
+
+                same_origin = True
+
+            client = BrowserClient(app)
             client._loop.run_until_complete(db.start())
             try:
                 yield client, conn
@@ -53,3 +66,37 @@ def empty_portal(tmp_path, monkeypatch):
                 backend.cache_clear()
         finally:
             conn.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+
+@pytest.fixture
+def portal(empty_portal):
+    from test_app import ADMIN, DEVICE_KEY, EMP
+
+    from scripts.seed import seed
+
+    client, conn = empty_portal
+    seed(conn, ADMIN["password"], EMP["pin"], DEVICE_KEY)
+    seed(conn, ADMIN["password"], None, None, slug="second", email="second@example.test")
+    return client, conn
+
+
+@pytest.fixture
+def delegated(portal):
+    from test_app import ADMIN, ADMINS, API, BRANCH, MANAGER, login
+
+    c, conn = portal
+    owner = login(c, ADMIN)
+    home = c.get(API + "branches", headers=owner).json()[0]["id"]
+    east = c.post(API + "branches", headers=owner, json_data=BRANCH).json()["id"]
+    west = c.post(
+        API + "branches", headers=owner, json_data={**BRANCH, "name": "Bandung", "slug": "bdg"}
+    ).json()["id"]
+    details = {
+        **MANAGER,
+        "name": "Store Manager",
+        "confirm_password": MANAGER["password"],
+        "branch_ids": [east, west],
+    }
+    created = c.post(ADMINS, headers=owner, json_data=details)
+    assert created.status_code == 201, created.text
+    return c, conn, owner, created.json()["id"], (home, east, west)

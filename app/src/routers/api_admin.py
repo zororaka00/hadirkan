@@ -5,13 +5,15 @@ from datetime import time
 from psycopg import sql
 from robyn import Response, SubRouter
 
+import db
 from config import settings
 from db import many, one
-from security.auth import hasher, limit
+from security.auth import hash_secret, password_matches, session_cookie
 from security.crypto import encrypt
-from security.dependencies import Problem, endpoint, field, redirect, reply, uid
-from services.admin_service import accounts, save_admin
+from security.dependencies import Problem, endpoint, field, phone, redirect, reply, uid
+from services.admin_service import accounts, audit, prepare_admin, save_admin
 from services.branch_service import branches, create_branch
+from services.history_service import correct, search
 from services.qr_service import lan_ip, sticker
 from services.report_service import export, month_for, monthly
 from services.setup_service import branch_details
@@ -29,13 +31,13 @@ async def list_admins(request, conn, user, data):
 
 
 @router.post("/admins")
-@endpoint("SUPER_ADMIN")
+@endpoint("SUPER_ADMIN", prepare=prepare_admin)
 async def add_admin(request, conn, user, data):
     return reply(await save_admin(conn, user, data), 201)
 
 
 @router.patch("/admins/:id")
-@endpoint("SUPER_ADMIN")
+@endpoint("SUPER_ADMIN", prepare=prepare_admin)
 async def edit_admin(request, conn, user, data):
     return reply(await save_admin(conn, user, data, uid(request.path_params["id"])))
 
@@ -56,6 +58,7 @@ async def add_branch(request, conn, user, data):
     branch = await create_branch(conn, user["id"], details)
     if not branch:
         raise Problem(409, "This branch code is already in use.")
+    await audit(conn, user, "branch.create", branch["id"], branch["id"])
     return reply(branch, 201)
 
 
@@ -91,7 +94,7 @@ async def changes(conn, org, resource, data, create):
         if create:
             fields["role"] = "EMPLOYEE"
         if create or "phone" in data:
-            fields["phone"] = field(data, "phone", 32, r"\+?[0-9]{3,31}")
+            fields["phone"] = phone(data)
         if "shift_id" in data:
             shift = uid(data["shift_id"]) if data["shift_id"] else None
             if shift and not await one(
@@ -100,9 +103,7 @@ async def changes(conn, org, resource, data, create):
                 raise Problem(400, "Unknown shift.")
             fields["shift_id"] = shift
         if create or "pin" in data:
-            pin = field(data, "pin", 6, "[0-9]{6}")
-            async with limit:
-                fields["pin_hash"] = await asyncio.to_thread(hasher.hash, pin)
+            fields["pin_hash"] = data["pin"]
             fields.update(failed_login_attempts=0, locked_until=None)
     if resource == "devices":
         if create:
@@ -121,7 +122,7 @@ async def changes(conn, org, resource, data, create):
                     field(data, key, 8, r"[0-9]{2}:[0-9]{2}(:[0-9]{2})?")
                 )
         if "late_tolerance_min" in data:
-            fields["late_tolerance_min"] = int(data["late_tolerance_min"])
+            fields["late_tolerance_min"] = int(str(data["late_tolerance_min"]))
             if not 0 <= fields["late_tolerance_min"] <= 1440:
                 raise Problem(400, "Tolerance must be between 0 and 1440.")
     if not fields:
@@ -129,7 +130,15 @@ async def changes(conn, org, resource, data, create):
     return fields
 
 
-@endpoint("ADMIN")
+async def prepare_record(request, user, data):
+    if request.url.path.split("/")[3] == "employees" and (
+        request.method == "POST" or "pin" in data
+    ):
+        data["pin"] = await hash_secret(field(data, "pin", 6, "[0-9]{6}"))
+    return data
+
+
+@endpoint("ADMIN", prepare=prepare_record)
 async def records(request, conn, user, data):
     resource = request.url.path.split("/")[3]
     org = user["organization_id"]
@@ -149,6 +158,7 @@ async def records(request, conn, user, data):
             row = await one(conn, stmt, tuple(fields.values()))
             if resource == "devices":
                 row.update(device_code=fields["device_code"], secret_key=fields["secret_key"])
+            await audit(conn, user, resource + ".create", row["id"])
             return reply(row, 201)
         record_id = uid(
             request.path_params.get("id") or data.get("id") or request.query_params.get("id", "")
@@ -184,6 +194,10 @@ async def records(request, conn, user, data):
         result = await conn.execute(stmt + where, (*values, org, record_id))
         if not result.rowcount:
             raise Problem(404, "Record not found.")
+        action = (
+            "delete" if method == "DELETE" else "reset_pin" if "pin_hash" in fields else "update"
+        )
+        await audit(conn, user, resource + "." + action, record_id)
         return reply({"ok": True})
 
 
@@ -205,6 +219,7 @@ async def rotate(request, conn, user, data):
     )
     if not row:
         raise Problem(404, "Unknown device.")
+    await audit(conn, user, "device.rotate", uid(request.path_params["id"]))
     return reply(row)
 
 
@@ -222,14 +237,15 @@ async def qr(request, conn, user, data):
 
 
 @router.get("/selfies/:attendance_id")
-@endpoint("ADMIN")
+@endpoint("ADMIN", detached=True)
 async def photo(request, conn, user, data):
-    row = await one(
-        conn,
-        """SELECT selfie_storage,selfie_key,selfie_mime FROM attendances
-        WHERE id=%s AND organization_id=%s""",
-        (uid(request.path_params["attendance_id"]), user["organization_id"]),
-    )
+    async with db.pool.connection() as conn:
+        row = await one(
+            conn,
+            """SELECT selfie_storage,selfie_key,selfie_mime FROM attendances
+            WHERE id=%s AND organization_id=%s AND selfie_key IS NOT NULL""",
+            (uid(request.path_params["attendance_id"]), user["organization_id"]),
+        )
     if not row:
         raise Problem(404, "Unknown attendance.")
     store = await asyncio.to_thread(backend, row["selfie_storage"])
@@ -243,11 +259,12 @@ async def photo(request, conn, user, data):
 
 
 @router.get("/reports/monthly")
-@endpoint("ADMIN")
+@endpoint("ADMIN", detached=True)
 async def report(request, conn, user, data):
     month = month_for(user, request.query_params.get("month", ""))
     fmt = request.query_params.get("format", "json")
-    rows = await monthly(conn, user, month)
+    async with db.pool.connection() as conn:
+        rows = await monthly(conn, user, month)
     if fmt == "json":
         return reply(rows)
     raw, mime = await asyncio.to_thread(export, rows, fmt)
@@ -263,7 +280,7 @@ async def report(request, conn, user, data):
 
 
 @router.patch("/settings")
-@endpoint("ADMIN")
+@endpoint("ADMIN", branch_lock="update")
 async def update_settings(request, conn, user, data):
     async with conn.transaction():
         org = await one(
@@ -303,15 +320,98 @@ async def update_settings(request, conn, user, data):
             WHERE id=%(id)s""",
             org,
         )
+    await audit(conn, user, "settings.update", org["id"])
     return reply({"ok": True})
 
 
 @router.post("/settings/telegram/test")
-@endpoint("ADMIN")
+@endpoint("ADMIN", detached=True)
 async def test_alert(request, conn, user, data):
-    org = await one(conn, "SELECT * FROM organizations WHERE id=%s", (user["organization_id"],))
+    async with db.pool.connection() as conn:
+        org = await one(conn, "SELECT * FROM organizations WHERE id=%s", (user["organization_id"],))
     if not org["telegram_bot_token_enc"] or not org["telegram_chat_id"]:
         raise Problem(400, "Save a bot token and chat ID first.")
     if not await deliver(org, "<b>Hadirkan</b> | Test alert received."):
         raise Problem(502, "Delivery failed. Check the bot and chat ID.")
     return reply({"ok": True})
+
+
+@router.get("/history")
+@endpoint("ADMIN")
+async def attendance_history(request, conn, user, data):
+    return reply(await search(conn, user, request.query_params))
+
+
+@router.post("/history/:id/checkout")
+@endpoint("ADMIN")
+async def checkout(request, conn, user, data):
+    return reply(await correct(conn, user, uid(request.path_params["id"]), data), 201)
+
+
+@router.patch("/branches/:id")
+@endpoint("SUPER_ADMIN", branch_lock=None)
+async def archive_branch(request, conn, user, data):
+    target = uid(request.path_params["id"])
+    if set(data) != {"archived"}:
+        raise Problem(400, "Choose a branch status.")
+    archived = boolean(data, "archived")
+    # Serialize concurrent closures without locking the actor against audit inserts.
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (str(user["id"]),))
+    if not await branches(conn, user, target, archived=not archived):
+        raise Problem(404, "Branch not found.")
+    if archived and len(await branches(conn, user)) <= 1:
+        raise Problem(409, "Keep at least one branch open.")
+    await conn.execute(
+        "UPDATE organizations SET archived_at=CASE WHEN %s THEN now() ELSE NULL END WHERE id=%s",
+        (archived, target),
+    )
+    if archived:
+        await conn.execute(
+            """UPDATE users SET session_version=session_version+1
+            WHERE (organization_id=%s AND role='EMPLOYEE') OR
+            (role='ADMIN' AND managed_by=%s AND id IN
+            (SELECT admin_id FROM admin_branches WHERE organization_id=%s))""",
+            (target, user["id"], target),
+        )
+    await audit(conn, user, "branch.archive" if archived else "branch.restore", target, target)
+    return reply({"archived": archived})
+
+
+async def prepare_profile(request, user, data):
+    if data.keys() - {"name", "email", "current_password", "password", "confirm_password"}:
+        raise Problem(400, "Check your profile fields.")
+    name = field(data, "name")
+    email = field(data, "email", 255, r"[^@\s]+@[^@\s]+")
+    current = field(data, "current_password", 256, strip=False)
+    async with db.pool.connection() as conn:
+        account = await one(
+            conn,
+            "SELECT password_hash FROM users WHERE id=%s AND session_version=%s",
+            (user["id"], user["session_version"]),
+        )
+    if not account or not await password_matches(account["password_hash"], current):
+        raise Problem(400, "Check your current password.")
+    password_hash = None
+    if data.get("password") or data.get("confirm_password"):
+        password = field(data, "password", 256, strip=False)
+        if len(password) < 12 or password != data.get("confirm_password"):
+            raise Problem(400, "Use a matching password with at least 12 characters.")
+        password_hash = await hash_secret(password)
+    return name, email, password_hash
+
+
+@router.patch("/account")
+@endpoint("ADMIN", prepare=prepare_profile)
+async def account_update(request, conn, user, data):
+    name, email, password_hash = data
+    row = await one(
+        conn,
+        """UPDATE users SET name=%s,email=%s,password_hash=coalesce(%s,password_hash),
+        session_version=session_version+1,failed_login_attempts=0,locked_until=NULL
+        WHERE id=%s AND session_version=%s AND is_active RETURNING id,role,session_version""",
+        (name, email, password_hash, user["id"], user["session_version"]),
+    )
+    if not row:
+        raise Problem(401, "Please sign in again.")
+    await audit(conn, user, "account.password" if password_hash else "account.profile", user["id"])
+    return reply({"ok": True}, **{"Set-Cookie": session_cookie(row)})

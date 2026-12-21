@@ -17,12 +17,12 @@
 <label class="table-search"><span class="sr-only">Search employee</span><input type="search" data-table-search placeholder="Search name or phone"></label>
 <div class="table-filters">
 <select data-table-filter="shift" aria-label="Filter by shift">
-<option value="">All Shift</option>
+<option value="">Any Shift</option>
 <option value="Unassigned">Unassigned</option>
-{% for s in shifts %}<option value="{{ s.name }}">{{ s.name }}</option>{% endfor %}
+{% for s in shifts %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
 </select>
 <select data-table-filter="status" aria-label="Filter by status">
-<option value="">All Status</option>
+<option value="">Any Status</option>
 <option value="Active">Active</option>
 <option value="Inactive">Inactive</option>
 </select>
@@ -31,7 +31,7 @@
 </div>
 <div class="scroll table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Phone</th><th>Shift</th><th>Status</th><th>Action</th></tr></thead>
 <tbody>{% for r in employees %}
-<tr data-row data-search="{{ (r.name ~ ' ' ~ r.phone ~ ' ' ~ (r.shift_name or 'Unassigned'))|lower }}" data-shift="{{ r.shift_name or 'Unassigned' }}" data-status="{{ 'Active' if r.is_active else 'Inactive' }}">
+<tr data-row data-search="{{ (r.name ~ ' ' ~ r.phone ~ ' ' ~ (r.shift_name or 'Unassigned'))|lower }}" data-shift="{{ r.shift_id or 'Unassigned' }}" data-status="{{ 'Active' if r.is_active else 'Inactive' }}">
 <td data-label="Employee" class="cell-primary">{{ r.name }}</td>
 <td data-label="Phone">{{ r.phone }}</td>
 <td data-label="Shift">{{ r.shift_name or 'Unassigned' }}</td>
@@ -50,11 +50,11 @@
 <div class="dialog-head"><h2 data-dialog-title>Employee Info</h2>{{ dialog_close('Close employee dialog') }}</div>
 <form method="post" data-api="/api/admin/employees">
 <label>Name<input name="name" required maxlength="150"></label>
-<label>Phone<input name="phone" type="tel" required pattern="[+]?[0-9]{3,31}"></label>
+<label>Phone<input name="phone" type="tel" required maxlength="80" autocomplete="tel"></label>
 <label>Shift<select name="shift_id"><option value="">Unassigned</option>
 {% for s in shifts %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select></label>
 <label>6 Digit PIN<span class="secret-field"><input name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="new-password">{{ secret_toggle('Show PIN') }}</span></label>
-<small>When editing, leave blank to keep the current PIN.</small>
+<small data-pin-hint hidden>Leave blank to keep the current PIN.</small>
 <label class="check"><input name="is_active" type="checkbox" checked> Active</label>
 <div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save Employee</button></div>
 </form></dialog>

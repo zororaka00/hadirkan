@@ -18,6 +18,7 @@
 <p class="sub">Create your main branch and Super Admin account. Adding other admins is optional.</p>
 <form method="post" data-api="/api/setup">
 {{ branch_fields(zones, 'Asia/Jakarta') }}
+<label>Owner Name<input name="owner_name" autocomplete="name" maxlength="150" required></label>
 <label>Owner Email<input name="email" type="email" autocomplete="username" maxlength="255" required></label>
 <div class="pair">
 <label>Password<span class="secret-field"><input name="password" type="password" minlength="12" maxlength="256" placeholder="At least 12 characters" autocomplete="new-password" required>{{ secret_toggle('Show password') }}</span></label>

@@ -20,14 +20,10 @@ class MigrationRequired(Exception):
 
 
 async def needs_setup(conn):
-    cursor = await conn.execute("""
-        SELECT NOT EXISTS (SELECT 1 FROM users WHERE role IN ('SUPER_ADMIN','ADMIN')) AS required,
-               ARRAY(SELECT version FROM schema_migrations ORDER BY version) AS versions
-    """)
-    row = await cursor.fetchone()
-    if row["versions"] != MIGRATIONS:
-        raise MigrationRequired
-    return row["required"]
+    cursor = await conn.execute(
+        "SELECT NOT EXISTS (SELECT FROM users WHERE role IN ('SUPER_ADMIN','ADMIN')) AS required"
+    )
+    return (await cursor.fetchone())["required"]
 
 
 def branch_details(name, slug, timezone):
@@ -59,7 +55,7 @@ def workspace_details(name, slug, email, password, timezone):
     return name, slug, timezone, email, hasher.hash(password)
 
 
-def create_workspace(conn, details):
+def create_workspace(conn, details, owner_name="Workspace owner"):
     """Return the psycopg execution result, awaitable on an async connection."""
     return conn.execute(
         """WITH workspace AS (
@@ -67,7 +63,7 @@ def create_workspace(conn, details):
             ON CONFLICT (slug) DO NOTHING RETURNING id
         )
         INSERT INTO users(organization_id,role,name,email,phone,password_hash)
-        SELECT id,'SUPER_ADMIN','Workspace owner',%s,'admin',%s FROM workspace
+        SELECT id,'SUPER_ADMIN',%s,%s,'admin',%s FROM workspace
         RETURNING organization_id,id,role,session_version""",
-        details,
+        (*details[:3], owner_name, *details[3:]),
     )

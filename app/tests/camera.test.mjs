@@ -25,9 +25,9 @@ async function preview(search, failure) {
     toDataURL: (_, quality) => 'data:image/jpeg;base64,' + (quality > 0.7 ? 'a'.repeat(205000) : 'YWJj')
   };
   runInNewContext(source, {
-    find, URLSearchParams, location:{search},
+    notice(message){ trace.notice=message; },find, URLSearchParams, location:{search},
     history:{replaceState: (_,__,path) => { trace.path=path; }},
-    document:{createElement: name => name === 'canvas' ? canvas : {}},
+    document:{addEventListener(name,fn){ trace[name]=fn; trace.document=this; },createElement: name => name === 'canvas' ? canvas : {}},
     window:{addEventListener() {}},
     navigator:{mediaDevices:{getUserMedia: async options => {
       trace.cameras++;
@@ -74,4 +74,29 @@ test('a stale or replayed code returns to the scan prompt', async () => {
     assert.equal(find('#rescan').hidden, false);
     assert.equal(find('#scan-text').textContent, 'Scan again');
   }
+});
+
+test('backgrounding releases the camera and foregrounding starts a new stream',async () => {
+  const {trace}=await preview('?t=123456');
+  trace.document.hidden=true;
+  trace.visibilitychange();
+  assert.equal(trace.stops,1);
+  trace.document.hidden=false;
+  trace.visibilitychange();
+  await setImmediate();
+  assert.equal(trace.cameras,2);
+});
+
+test('manual input gives feedback and preserves leading zero after trimming',async () => {
+  const {trace,find}=await preview('');
+  const token={value:'42',focus(){}};
+  const event={preventDefault(){},target:{elements:{token},reset(){}}};
+  find('#manual').onsubmit(event);
+  assert.match(trace.notice,/six digit/);
+  assert.equal(trace.cameras,0);
+  token.value=' 012345 ';
+  find('#manual').onsubmit(event);
+  await setImmediate();
+  await find('#snap').onclick();
+  assert.equal(trace.sent[0].token,'012345');
 });

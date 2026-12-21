@@ -1,11 +1,9 @@
 """Manage delegated administrators within a single owner's branch collection."""
 
-import asyncio
-
 from psycopg import errors
 
 from db import many, one
-from security.auth import hasher, limit
+from security.auth import hash_secret
 from security.dependencies import Problem, field, uid
 from services.branch_service import branches
 
@@ -47,27 +45,44 @@ def account_fields(data, creating):
     return fields
 
 
-async def assigned_branches(conn, owner, raw):
+async def assigned_branches(conn, owner, raw, admin_id=None):
     if not isinstance(raw, list) or not raw or not all(isinstance(i, str) for i in raw):
         raise Problem(400, "Select at least one branch.")
     ids = [uid(i) for i in raw]
     if len(set(ids)) != len(ids):
         raise Problem(400, "Select each branch only once.")
     allowed = {row["id"] for row in await branches(conn, owner)}
+    if admin_id:
+        retained = await many(
+            conn,
+            """SELECT a.organization_id FROM admin_workspace_access a
+            JOIN organizations o ON o.id=a.organization_id
+            WHERE a.admin_id=%s AND o.archived_at IS NOT NULL""",
+            (admin_id,),
+        )
+        allowed.update(b["organization_id"] for b in retained)
     if not allowed.issuperset(ids):
         raise Problem(404, "Branch not found.")
     return ids
 
 
-async def save_admin(conn, owner, data, admin_id=None):
+async def audit(conn, user, action, target, org=None):
+    await conn.execute(
+        """INSERT INTO audit_logs(organization_id,actor_id,action,target_id)
+        VALUES(%s,%s,%s,%s)""",
+        (org or user["organization_id"], user["id"], action, target),
+    )
+
+
+async def prepare_admin(request, user, data):
+    fields = account_fields(data, request.method == "POST")
+    password_hash = await hash_secret(data["password"]) if "password" in data else None
+    return fields, password_hash, data
+
+
+async def save_admin(conn, owner, prepared, admin_id=None):
     creating = admin_id is None
-    fields = account_fields(data, creating)
-    # Login takes the hash semaphore before locking a user row. Do not
-    # hold that row while waiting for a free password hashing slot.
-    password_hash = None
-    if "password" in data:
-        async with limit:
-            password_hash = await asyncio.to_thread(hasher.hash, data["password"])
+    fields, password_hash, data = prepared
     try:
         async with conn.transaction():
             if creating:
@@ -84,7 +99,7 @@ async def save_admin(conn, owner, data, admin_id=None):
             account.update(fields)
             ids = None
             if creating or "branch_ids" in data:
-                ids = await assigned_branches(conn, owner, data.get("branch_ids"))
+                ids = await assigned_branches(conn, owner, data.get("branch_ids"), admin_id)
                 if account.get("organization_id") not in ids:
                     account["organization_id"] = ids[0]
             account.update(owner=owner["id"], id=admin_id, password_hash=password_hash)
@@ -121,4 +136,10 @@ async def save_admin(conn, owner, data, admin_id=None):
                 )
     except errors.UniqueViolation as exc:
         raise Problem(409, "This email is already in use.") from exc
+    await audit(
+        conn,
+        owner,
+        "admin.create" if creating else "admin.reset_password" if password_hash else "admin.update",
+        admin_id,
+    )
     return {"id": admin_id}

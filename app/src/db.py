@@ -10,10 +10,12 @@ if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 pool = None
+ready = False
 
 
 async def start():
-    global pool
+    global pool, ready
+    ready = False
     pool = AsyncConnectionPool(
         settings().database_url,
         kwargs={"row_factory": dict_row, "autocommit": True},
@@ -22,6 +24,23 @@ async def start():
         open=False,
     )
     await pool.open(wait=True)
+    await check_schema()
+
+
+async def check_schema():
+    # A new installation can apply migrations while the app is running.
+    global ready
+    import psycopg
+
+    from services.setup_service import MIGRATIONS
+
+    try:
+        async with pool.connection(timeout=3) as conn:
+            rows = await many(conn, "SELECT version FROM schema_migrations ORDER BY version")
+            ready = [r["version"] for r in rows] == MIGRATIONS
+    except psycopg.errors.UndefinedTable:
+        ready = False
+    return ready
 
 
 async def stop():

@@ -53,7 +53,7 @@ flowchart LR
 - Rotating six-digit presence code from an ESP32 on your LAN.
 - One-tap clock in and out with a timestamped selfie.
 - A Super Admin manages all their branches and can assign each admin one or more workspaces. Each branch has a separate time zone, staff roster and shift schedule.
-- Owner dashboard with monthly Excel and CSV reports.
+- Branch dashboard, searchable attendance history, manual clock out with a reason, and monthly Excel and CSV reports.
 - Selfie storage in a local folder or a private S3-compatible bucket (Cloudflare R2, Backblaze B2, AWS S3, MinIO).
 - Optional Telegram notifications.
 - Browser-based or PlatformIO firmware flashing.
@@ -89,7 +89,7 @@ make migrate-up
 `make setup` combines the last two commands. Without Make, start Compose and run `docker compose exec app python scripts/migrate.py up`. The app does not run migrations on startup.
 
 1. Open <http://localhost:8080>. A new installation redirects to `/setup`. If you set a different `APP_PORT` in the root `.env`, use that port in both the browser and `PUBLIC_ORIGIN` in `app/.env`.
-2. Enter your main branch name, a unique branch code, owner email and password twice (at least 12 characters). Choose your time zone. The default is `Asia/Jakarta`. Enter the setup token if configured.
+2. Enter your main branch name, a unique branch code, your name, email and password twice (at least 12 characters). Choose your time zone. The default is `Asia/Jakarta`. Enter the setup token if configured.
 3. Select **Create Workspace** to enter the dashboard as Super Admin. Setup closes once an administrator exists. Both admin roles use `/admin/login` and employees use `/login` on later visits.
 
 For optional demo data or command-line provisioning, see [CLI alternatives](docs/DEPLOY_SELFHOST.md#cli-alternatives).
@@ -134,7 +134,9 @@ To upgrade, pull the latest code, run `docker compose up -d --build`, then `make
 1. Open **Setting** to choose the time zone and shifts. To use Telegram, create a bot with [BotFather](https://t.me/BotFather), save the bot token and chat ID and send a test.
 2. Open **Employee** to add staff, assign shifts and give each person the branch code and a private PIN.
 3. In **Device**, add a counter and save the one-time key. Flash the board with [PlatformIO](firmware/README.md) or the [browser installer](docs/DEPLOY_SELFHOST.md#browser-installer), then configure it. When the correct LAN IP appears, use **Print QR**.
-4. In **Report**, choose a month and download Excel or CSV. Review incomplete shifts before using totals for payroll.
+4. Open **History** to review up to 366 days of attendance in the branch time zone. Filter by employee, counter or status. Select a photo to inspect it. **Incomplete** includes shifts in progress.
+5. If an employee forgot to clock out, verify their end time first. Select **Add Clock Out**, enter the branch local date and time and record the reason. Both admin roles can add a missing clock out in an assigned branch. The entry identifies the admin and has no selfie. The end must be after the start, within 16 hours, before the next shift and no later than now.
+6. In **Report**, choose a month and check the incomplete count before exporting Excel or CSV. Only completed pairs contribute to work hours. Overnight work belongs to the month of the clock in.
 
 ## Manage multiple branches
 
@@ -147,6 +149,8 @@ One workspace represents one branch. Your original workspace is the main branch.
 
 Each tab can show a different branch. Check the name above the page title before saving. Excel and CSV downloads include the branch code in the filename and cover only the selected branch.
 
+The Super Admin can select **Archive** in **Branch** to pause a location. Keep at least one branch open. This blocks attendance, device updates and normal access there, signs out employees and assigned admins, and keeps the records and assignments. The configured photo retention policy still applies. Use **Restore** to reopen the branch. Review the assignments before restoring it.
+
 ## Assign admin access
 
 The workspace owner is the Super Admin for all their branches. Adding other admins is optional. Owners set up separately on the same server keep separate accounts and branches.
@@ -156,7 +160,9 @@ The workspace owner is the Super Admin for all their branches. Adding other admi
 3. Under **Branch Access**, tick one or more workspaces, then choose **Save Admin**. **Select all** covers the current list. When filtering, **Select results** affects only matching branches. Grant access to new branches separately.
 4. The new admin signs in at `/admin/login`. They can manage employees, shifts, devices, reports, selfies, branch settings and Telegram in their assigned workspaces. Only the Super Admin can add branches or manage admin accounts.
 
-Use **Edit** to change an assignment, update an email or reset a password. Leave both password fields blank to keep the current password. Clear **Active account** and save to block sign-in while retaining the assignments. Saving an edit signs the affected admin out of every session. The owner row is read only.
+Use **Edit** to change an assignment, update an email or reset a password. Leave both password fields blank to keep the current password. Clear **Active account** and save to block sign-in while retaining the assignments. Saving an edit signs the affected admin out of every session. Use **My Account** to edit your own name, email or password. Confirm with your current password. Other sessions expire when you save. See [account recovery](docs/DEPLOY_SELFHOST.md#account-recovery) if you cannot sign in.
+
+The **Audit Log** is available to the Super Admin for the selected branch. It shows who performed actions such as a PIN reset, a key rotation or a manual clock out. Check **History** for the correction reason. In **Setting**, **Remove Token** clears the saved Telegram credential and disables alerts.
 
 **Example.** An admin assigned Jakarta and Bandung can switch between those two branches. A second admin assigned Surabaya sees only Surabaya. Both admins can share a branch when needed.
 
@@ -174,6 +180,8 @@ Settings live in `app/.env`. Copy [`app/.env.example`](app/.env.example) or gene
 | `LOCAL_STORAGE_DIR` | Selfie folder for local storage. Docker mounts the host folder at `/data/selfies`. |
 | `S3_*` | Endpoint, bucket, key prefix, credentials and serve mode for S3 storage. |
 | `EMPLOYEE_SESSION_DAYS`, `ADMIN_SESSION_DAYS` | Session lifetimes. |
+| `TRUSTED_PROXIES` | Space separated proxy addresses or CIDRs. Empty by default. [Configure the proxy](docs/DEPLOY_SELFHOST.md#proxy-and-readiness) to overwrite X-Real-IP. |
+| `SELFIE_RETENTION_DAYS` | Defaults to 0 (off). [Preview the impact](docs/DEPLOY_SELFHOST.md#photo-retention) before enabling automatic deletion. |
 
 Variables read by Compose from a root `.env`: `POSTGRES_PASSWORD`, `APP_PORT` (default `8080`) and `SELFIE_HOST_DIR` (default `./storage/selfies`).
 
@@ -213,10 +221,15 @@ npm ci --ignore-scripts
 npm run build
 uv run ruff check .
 uv run pytest
-node --test tests/camera.test.mjs tests/auth.test.mjs
+node --test tests/camera.test.mjs tests/auth.test.mjs tests/ui.test.mjs
 ```
 
-Or run `make test` from the project root. Set `TEST_DATABASE_URL` to a **disposable** PostgreSQL 16 database to include the migration and application tests.
+Or run `make test` from the project root. Set `TEST_DATABASE_URL` to a **disposable** PostgreSQL 16 database to include the migration and application tests. Run the following from `app/` with that variable set for an additional browser test. It uses a temporary schema and a local server.
+
+```sh
+npx playwright install chromium --only-shell
+npm run smoke
+```
 
 ```text
 app/        Python web app, SQL migrations, scripts and tests

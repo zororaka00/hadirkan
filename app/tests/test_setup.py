@@ -9,6 +9,7 @@ from scripts.migrate import migrate, migrations
 
 OWNER = {
     "name": "Morning Market",
+    "owner_name": "Morning Owner",
     "slug": "market-01",
     "email": "owner@example.test",
     "timezone": "Asia/Jakarta",
@@ -53,6 +54,7 @@ def test_before_and_after_setup(empty_portal):
     assert row == [(OWNER["name"], OWNER["slug"], OWNER["timezone"])]
     users = conn.execute("SELECT role,email,password_hash FROM users").fetchall()
     assert len(users) == 1 and users[0][:2] == ("SUPER_ADMIN", OWNER["email"])
+    assert conn.execute("SELECT name FROM users").fetchone()[0] == OWNER["owner_name"]
     assert PasswordHasher().verify(users[0][2], OWNER["password"])
     conn.execute("UPDATE users SET is_active=false")
     assert client.post(POST, json_data=other).status_code == 404
@@ -101,7 +103,10 @@ def test_setup_token_and_origin(empty_portal, monkeypatch):
 
 def test_missing_migrations(empty_portal):
     client, conn = empty_portal
+    import db
+
     migrate(conn, "down", 1)
+    client._loop.run_until_complete(db.check_schema())
     assert "Run database migrations" in client.get("/setup").text
     migrate(conn, "down", len(migrations()))
     conn.execute("DROP TABLE schema_migrations")

@@ -10,7 +10,6 @@ import httpx
 import pytest
 from PIL import Image
 
-from scripts.seed import seed
 from security.totp import heartbeat_signature, token_for_window
 from services.attendance_service import lateness
 from services.report_service import export
@@ -19,14 +18,6 @@ DEVICE_KEY = "a" * 32
 EMP = {"slug": "main-street", "phone": "5550100", "pin": "012345"}
 ADMIN = {"email": "admin@example.test", "password": "demo-password"}
 API = "/api/admin/"
-
-
-@pytest.fixture
-def portal(empty_portal):
-    client, conn = empty_portal
-    seed(conn, ADMIN["password"], EMP["pin"], DEVICE_KEY)
-    seed(conn, ADMIN["password"], None, None, slug="second", email="second@example.test")
-    return client, conn
 
 
 def login(client, data):
@@ -451,7 +442,7 @@ def test_multiple_branches_one_admin(portal):
         assert f'value="{bid}" selected' in html
         assert f'href="/admin/branches?branch={bid}"' in html
         if page == "dashboard":
-            assert f'hx-get="/admin/dashboard?branch={bid}"' in html
+            assert f'data-dashboard="/admin/dashboard?branch={bid}"' in html
             assert f'href="/admin/devices?branch={bid}"' in html
         if page == "reports":
             assert f'name="branch" value="{bid}"' in html
@@ -564,26 +555,6 @@ def test_branch_data_and_employee_attendance(portal):
 
 ADMINS = API + "admins"
 MANAGER = {"email": "ops@example.test", "password": "example-test-only"}
-
-
-@pytest.fixture
-def delegated(portal):
-    c, conn = portal
-    owner = login(c, ADMIN)
-    home = c.get(API + "branches", headers=owner).json()[0]["id"]
-    east = c.post(API + "branches", headers=owner, json_data=BRANCH).json()["id"]
-    west = c.post(
-        API + "branches", headers=owner, json_data={**BRANCH, "name": "Bandung", "slug": "bdg"}
-    ).json()["id"]
-    details = {
-        **MANAGER,
-        "name": "Store Manager",
-        "confirm_password": MANAGER["password"],
-        "branch_ids": [east, west],
-    }
-    created = c.post(ADMINS, headers=owner, json_data=details)
-    assert created.status_code == 201, created.text
-    return c, conn, owner, created.json()["id"], (home, east, west)
 
 
 def test_delegated_permissions_and_owner_directory(delegated):
@@ -783,6 +754,11 @@ def test_rollback_never_promotes_assigned_admin(delegated):
 
     c, conn, owner, admin_id, _ = delegated
     assert c.patch(ADMINS + "/" + admin_id, headers=owner, json_data={"is_active": False}).ok
-    with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove admin roles"):
+    with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove operations"):
         migrate(conn, "down", 1)
+    # Isolate the older rollback guard independently of 0006 audit history.
+    with conn.transaction(force_rollback=True):
+        conn.execute("DELETE FROM audit_logs")
+        with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove admin roles"):
+            migrate(conn, "down", 2)
     assert c.get(ADMINS, headers=owner).json()[1]["role"] == "ADMIN"

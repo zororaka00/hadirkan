@@ -38,16 +38,24 @@ def test_upgrade_keeps_existing_workspaces_separate(empty_portal):
     client, conn = empty_portal
     assert seed(conn, "sample-password", "000001", "a" * 32)
     assert seed(conn, "other-password", None, None, slug="other", email="other@example.test")
-    migrate(conn, "down", 2)
+    migrate(conn, "down", 3)
     assert conn.execute("SELECT to_regclass('admin_branches')").fetchone()[0] is None
     assert conn.execute("SELECT count(*) FROM users WHERE role='ADMIN'").fetchone()[0] == 2
+    from security.auth import session_cookie
+
+    legacy_id, version = conn.execute(
+        "SELECT id,session_version FROM users WHERE email='admin@example.test'"
+    ).fetchone()
+    cookie = session_cookie({"id": legacy_id, "role": "ADMIN", "session_version": version})
+    before = conn.execute("SELECT id,organization_id FROM users ORDER BY id").fetchall()
+    migrate(conn, "up")
+    legacy = {"Cookie": cookie.split(";")[0]}
+    assert client.get("/api/auth/session", headers=legacy).json() == {"role": "SUPER_ADMIN"}
     login = client.post(
         "/api/auth/admin/login",
         json_data={"email": "admin@example.test", "password": "sample-password"},
     )
     headers = {"Cookie": login.headers.get("set-cookie").split(";")[0]}
-    before = conn.execute("SELECT id,organization_id FROM users ORDER BY id").fetchall()
-    migrate(conn, "up")
     assert conn.execute("SELECT count(*) FROM users WHERE role='SUPER_ADMIN'").fetchone()[0] == 2
     assert conn.execute("SELECT id,organization_id FROM users ORDER BY id").fetchall() == before
     assert conn.execute("SELECT count(*) FROM admin_branches").fetchone()[0] == 0
@@ -61,10 +69,15 @@ def test_upgrade_keeps_existing_workspaces_separate(empty_portal):
         headers=headers,
     )
     assert created.status_code == 201
-    with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove branch access"):
+    with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove operations"):
         migrate(conn, "down", 2)
+    with conn.transaction(force_rollback=True):
+        conn.execute("DELETE FROM audit_logs")
+        with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove branch access"):
+            migrate(conn, "down", 3)
+        migrate(conn, "down", 2)
+        assert conn.execute("SELECT count(*) FROM admin_branches").fetchone()[0] == 1
     assert len(client.get("/api/admin/branches", headers=headers).json()) == 2
-    migrate(conn, "down", 1)
     assert conn.execute("SELECT count(*) FROM admin_branches").fetchone()[0] == 1
     migrate(conn, "up")
     assert len(client.get("/api/admin/branches", headers=headers).json()) == 2

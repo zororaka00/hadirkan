@@ -20,11 +20,14 @@ async def heartbeat(request, conn, user, data):
     signature = request.headers.get("x-signature") or ""
     async with conn.transaction():
         device = await one(
-            conn, "SELECT * FROM devices WHERE device_code=%s AND is_active FOR UPDATE", (code,)
+            conn,
+            "SELECT d.* FROM devices d JOIN organizations o ON d.organization_id=o.id WHERE device_code=%s AND d.is_active AND o.archived_at IS NULL FOR UPDATE OF d FOR SHARE OF o",
+            (code,),
         )
         if (
             not device
             or abs(time.time() - stamp) > 90
+            or not signature.isascii()
             or not hmac.compare_digest(
                 heartbeat_signature(device["secret_key"], code, ip, stamp), signature
             )

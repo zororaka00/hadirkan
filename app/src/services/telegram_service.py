@@ -8,6 +8,22 @@ from security.crypto import decrypt
 
 log = logging.getLogger(__name__)
 jobs = set()
+client = None
+slots = asyncio.Semaphore(4)
+
+
+async def start():
+    global client
+    client = httpx.AsyncClient(timeout=10.0)
+
+
+async def stop():
+    global client
+    if jobs:
+        await asyncio.gather(*jobs, return_exceptions=True)
+    if client:
+        await client.aclose()
+        client = None
 
 
 def caption(kind, shop, employee, when, device, late):
@@ -15,9 +31,9 @@ def caption(kind, shop, employee, when, device, late):
     if kind == "CHECK_OUT":
         status = "Shift closed"
     return (
-        f"✅ <b>{kind.replace('_', '-')} | {escape(shop)}</b>\n"
-        f"👤 Employee: {escape(employee)}\n🕒 Time: {when:%H:%M (%b %d, %Y)}\n"
-        f"📍 Device: {escape(device)}\nStatus: {status}"
+        f"✅ <b>{kind.replace('_', ' ').title()} | {escape(shop)}</b>\n"
+        f"👤 {escape(employee)}\n🕒 {when:%H:%M (%b %d, %Y)}\n"
+        f"📍 {escape(device)}\n{status}"
     )
 
 
@@ -34,7 +50,7 @@ async def deliver(org, text, photo=None, mime="image/jpeg"):
         else:
             method = "sendMessage"
             data["text"] = text
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with slots:
             response = await client.post(
                 f"https://api.telegram.org/bot{token}/{method}", data=data, files=files
             )

@@ -1,7 +1,7 @@
 from robyn import SubRouter
 
 from security.auth import login, session_cookie
-from security.dependencies import Problem, endpoint, field, reply
+from security.dependencies import Problem, endpoint, field, phone, reply
 
 router = SubRouter(prefix="/api/auth")
 
@@ -9,15 +9,17 @@ router = SubRouter(prefix="/api/auth")
 INVALID_LOGIN = "Check your login info. Five failed attempts lock login for 15 minutes."
 
 
-@endpoint()
+@endpoint(detached=True)
 async def authenticate(request, conn, user, data):
     admin = request.url.path.endswith("/admin/login")
     keys = ("email", "password") if admin else ("slug", "phone", "pin")
     try:
         credentials = {k: field(data, k, 256, strip=k != "password") for k in keys}
+        if not admin:
+            credentials["phone"] = phone(credentials)
     except Problem as exc:
         raise Problem(401, INVALID_LOGIN) from exc
-    account = await login(conn, credentials, admin)
+    account = await login(credentials, admin)
     if not account:
         raise Problem(401, INVALID_LOGIN)
     return reply({"role": account["role"]}, **{"Set-Cookie": session_cookie(account)})

@@ -8,7 +8,7 @@
 <label class="table-search"><span class="sr-only">Search device</span><input type="search" data-table-search placeholder="Search counter, code, or IP"></label>
 <div class="table-filters">
 <select data-table-filter="status" aria-label="Filter by status">
-<option value="">All Status</option>
+<option value="">Any Status</option>
 <option value="Online">Online</option>
 <option value="Offline">Offline</option>
 <option value="Inactive">Inactive</option>
@@ -24,7 +24,7 @@
 <td data-label="Status"><span class="pill {{ 'ok' if d.online else '' }}">{{ status }}</span></td>
 <td data-label="Last Heartbeat">{{ d.last_seen_at.astimezone(now.tzinfo).strftime('%d %b, %H:%M') if d.last_seen_at else 'Never' }}</td>
 <td data-label="Action" class="cell-actions cell-actions-grid">
-<button type="button" class="primary" data-qr="{{ d.id }}" data-ip="{{ d.local_ip }}" data-name="{{ d.name }}" {% if not d.local_ip %}disabled{% endif %}>Print QR</button>
+<button type="button" class="primary" data-qr="{{ d.id }}" data-ip="{{ d.local_ip or '' }}" data-name="{{ d.name }}" {% if not d.local_ip %}disabled{% endif %}>Print QR</button>
 <button type="button" data-open="device" data-record='{{ d|tojson }}'>Edit</button>
 <button type="button" data-rotate="{{ d.id }}">Rotate Secret</button>
 <button type="button" class="danger" data-delete="/api/admin/devices/{{ d.id }}" data-delete-name="{{ d.name }}">Delete</button>

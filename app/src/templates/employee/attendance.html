@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% block head %}
-<script defer src="/static/js/camera.js"></script>{% endblock %}
+<script defer src="{{ asset('js/camera.js') }}"></script>{% endblock %}
 {% block body %}
 <main class="phone" id="attendance" data-shop="{{ user.shop }}" data-timezone="{{ user.timezone }}">
     <header class="att-head">{{ logo('/attendance') }}<button type="button" class="att-logout" data-logout>Sign Out</button>
@@ -19,8 +19,7 @@
         <details class="manual-details mt-5">
             <summary>Enter Counter Code Manually</summary>
             <form method="post" id="manual" class="manual-form">
-                <label class="manual-input"><span>Current Code</span><input name="token" inputmode="numeric" maxlength="6"
-                        pattern="[0-9]{6}" placeholder="000000" autocomplete="one-time-code" required></label>
+                <label class="manual-input"><span>Current Code</span><input name="token" inputmode="numeric" maxlength="16" placeholder="000000" autocomplete="one-time-code" required></label>
                 <button class="primary">Continue</button>
             </form>
         </details>
@@ -43,7 +42,7 @@
     </section>
     <section class="panel mt-5">
         <h3>Recent Activity</h3>
-        <ul id="history">{% for r in rows %}<li class="line"><span>{{ r.type.replace('_',' ').title() }}</span><time class="sub">{{
+        <ul id="history">{% for r in rows %}<li class="line"><span>{{ r.type.replace('_',' ').title() }}{% if r.manual_entry %} · Manual{% endif %}</span><time class="sub">{{
                     r.recorded_at.strftime('%b %d · %H:%M') }}</time></li>
             {% else %}<li class="empty sub">No activity yet this month.</li>{% endfor %}</ul>
     </section>

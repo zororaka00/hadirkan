@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
-const source = readFileSync(new URL('../src/static/js/app.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/static/js/core.js', import.meta.url), 'utf8');
 
 function page(pathname, role, next = '', session = role) {
   const trace = {requests: [], redirects: [], notice: {}, done: {hidden:true}};
@@ -19,7 +19,7 @@ function page(pathname, role, next = '', session = role) {
     replace: dest => trace.redirects.push(dest)
   };
   runInNewContext(source, {
-    URLSearchParams, location,
+    URLSearchParams, AbortController, location,
     history: {replaceState: (_, __, url) => { trace.path = url; }},
     window: {addEventListener() {}},
     document: {

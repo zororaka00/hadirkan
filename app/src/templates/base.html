@@ -6,10 +6,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#123b34">
   <title>{{ title }} | Hadirkan</title>
-  <link rel="stylesheet" href="/static/css/app.css?v=roles">
-  <script defer src="/static/vendor/htmx.js"></script>
-  <script defer src="/static/js/app.js?v=roles"></script>
-  <script defer src="/static/vendor/alpine.js"></script>
+  <link rel="stylesheet" href="{{ asset('css/app.css') }}">
+  <script defer src="{{ asset('js/core.js') }}"></script>
   {% block head %}{% endblock %}
 </head>
 

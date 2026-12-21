@@ -23,11 +23,12 @@ def seed(
     slug="main-street",
     email="admin@example.test",
     timezone="UTC",
+    owner_name="Workspace owner",
 ):
     details = workspace_details(name, slug, email, password, timezone)
     with conn.transaction():
         conn.execute(PROVISION_LOCK)
-        owner = create_workspace(conn, details).fetchone()
+        owner = create_workspace(conn, details, owner_name).fetchone()
         if not owner:
             return False
         org_id = owner[0]
@@ -65,6 +66,7 @@ if __name__ == "__main__":
                 input("Slug: ").strip(),
                 input("Owner email: ").strip(),
                 input("Time zone: ").strip(),
+                input("Owner name: ").strip() or "Workspace owner",
             )
         else:
             pin = f"{secrets.randbelow(1000000):06}"

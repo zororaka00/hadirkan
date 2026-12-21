@@ -1,13 +1,8 @@
 {% extends 'admin/layout.html' %}
-{% from '_macros.html' import dialog_close %}
 {% block content %}
-<section hx-get="/admin/dashboard?branch={{ user.organization_id }}" hx-trigger="every 30s" hx-swap="innerHTML">
+<p role="status" data-refresh-error hidden>Update failed. Showing the last available data. Retrying in 30 seconds.</p>
+<section data-dashboard="/admin/dashboard?branch={{ user.organization_id }}">
 {% include 'admin/activity.html' %}
 </section>
-<dialog id="preview" class="dialog-preview">
-<div class="dialog-head"><h2 data-preview-title>Attendance Selfie</h2>{{ dialog_close('Close photo') }}</div>
-<p class="sub" data-preview-meta></p>
-<p class="sub preview-status" data-preview-status hidden>Loading photo…</p>
-<img alt="Attendance selfie" hidden>
-</dialog>
+{% include 'admin/preview.html' %}
 {% endblock %}

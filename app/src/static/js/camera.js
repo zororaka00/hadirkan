@@ -13,7 +13,9 @@
   const shortClock = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone, month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
   });
+  let generation = 0, saving = false;
   function stop() {
+    generation++;
     video.srcObject?.getTracks().forEach(track => track.stop());
     video.srcObject = null;
   }
@@ -30,15 +32,23 @@
     find('#capture').hidden = false;
     snap.disabled = retry.hidden = true;
     stop();
+    const attempt = generation;
     try {
       if (!navigator.mediaDevices) throw new Error();
-      video.srcObject = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         video: {facingMode:'user', width:{ideal:960}, height:{ideal:960}}, audio:false
       });
+      if (attempt !== generation || document.hidden) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      video.srcObject = stream;
       await video.play();
+      if (attempt !== generation) return;
       hint.textContent = 'Keep your face and the counter in view.';
       snap.disabled = false;
     } catch {
+      if (attempt !== generation) return;
       stop();
       hint.textContent = 'Allow camera access in your browser and open the secure HTTPS page.';
       retry.hidden = false;
@@ -69,7 +79,9 @@
     throw new Error('Could not compress this frame. Try again.');
   }
   snap.onclick = async () => {
-    snap.disabled = true;
+    if (saving) return;
+    saving = snap.disabled = true;
+    if (manualSwitch) manualSwitch.disabled = true;
     hint.textContent = 'Saving your attendance…';
     try {
       const row = await send('/api/attendance/submit','POST',{token,selfie_base64:capture()});
@@ -104,6 +116,10 @@
       if (error.status === 401) return location.replace('/login');
       hint.textContent = error.message;
       snap.disabled = false;
+    } finally {
+      saving = false;
+      if (manualSwitch) manualSwitch.disabled = false;
+      if (token && !document.hidden && !video.srcObject) start();
     }
   };
   retry.onclick = start;
@@ -111,10 +127,20 @@
   if (manualSwitch) manualSwitch.onclick = () => scan();
   find('#manual').onsubmit = event => {
     event.preventDefault();
-    token = event.target.elements.token.value;
+    const input = event.target.elements.token;
+    token = input.value.trim();
+    if (!/^[0-9]{6}$/.test(token)) {
+      token = '';
+      input.focus();
+      return notice('Enter the six digit code shown on the counter.', 'error');
+    }
     event.target.reset();
     start();
   };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stop();
+    else if (token && !saving) start();
+  });
   window.addEventListener('pagehide', stop);
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
   start();

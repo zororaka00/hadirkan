@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
-const source = readFileSync(new URL('../src/static/js/app.js', import.meta.url), 'utf8');
+const source = ['core','admin'].map(file => readFileSync(new URL('../src/static/js/' + file + '.js', import.meta.url), 'utf8')).join('\n');
 
 function makeClassList(initial = []) {
   const set = new Set(initial);
@@ -170,7 +170,7 @@ function mountApp(root, pathname = '/admin/employees', extras = {}) {
     createElement: tag => makeEl(tag)
   };
   const ctx = {
-    URLSearchParams,
+    URLSearchParams, AbortController,
     location: { pathname, search: '', replace() {}, reload() { reloads++; } },
     history: { replaceState() {} },
     window: { addEventListener() {} },
@@ -281,7 +281,7 @@ test('mobile hamburger menu opens and closes via toggle, backdrop, and Escape', 
   assert.equal(shell.classList.contains('nav-open'), false);
 });
 
-test('data table paginates by default 10, supports 10/25/50/100, filters, resets, and survives HTMX swap', () => {
+test('data table paginates by default 10, supports 10/25/50/100, filters, resets, and survives dashboard refresh', () => {
   function buildTable(count) {
     const box = makeEl('div', { dataset: { table: 'employees', defaultSize: '10' } });
     const search = makeEl('input', { dataset: { tableSearch: '' }, value: '' });
@@ -355,11 +355,11 @@ test('data table paginates by default 10, supports 10/25/50/100, filters, resets
   app.emit('input', { target: first.search });
   assert.equal(first.rows.filter(r => !r.hidden).length, 5);
 
-  // HTMX swap preserves search/filter/size state on fresh DOM
+  // dashboard refresh preserves search/filter/size state on fresh DOM
   root.children = [];
   const swapped = buildTable(30);
   root.append(swapped.box);
-  app.emit('htmx:afterSwap', { target: root });
+  app.ctx.restoreFocus(root);
   assert.equal(swapped.search.value, 'staff 2');
   assert.equal(swapped.statusFilter.value, 'Active');
   assert.equal(swapped.rows.filter(r => !r.hidden).length, 5);
@@ -591,4 +591,73 @@ test('editing an admin sends every selected branch and omits unchanged passwords
   await app.emit('submit', {target:form,preventDefault(){}});
   assert.deepEqual(sent, [['/api/admin/admins/one','PATCH',{branch_ids:ids,is_active:false}]]);
   assert.equal(app.reloads,1);
+});
+
+test('commas stay in a single value and only declared multi filters split', async () => {
+  const root = makeEl('body');
+  const box = makeEl('div', {dataset:{table:'example',filterMulti:'status'}});
+  const device = makeEl('select', {dataset:{tableFilter:'counter'}});
+  const status = makeEl('select', {dataset:{tableFilter:'status'}});
+  const row = makeEl('tr',{dataset:{row:'',counter:'Front Desk, Floor 1',status:'present,late'}});
+  box.append(device,status,row);
+  root.append(box);
+  const app = mountApp(root);
+  device.value = row.dataset.counter;
+  await app.emit('change',{target:device});
+  status.value = 'late';
+  await app.emit('change',{target:status});
+  assert.equal(row.hidden,false);
+  device.value = 'Front Desk';
+  await app.emit('change',{target:device});
+  assert.equal(row.hidden,true);
+});
+
+test('search, filter, size and page survive refresh only for the same branch and admin', async () => {
+  function table(branch,account,storage) {
+    const root = makeEl('body');
+    const shell = makeEl('div',{classes:['shell'],dataset:{branch,account}});
+    const box = makeEl('div',{dataset:{table:'activity'}});
+    const size = makeEl('select',{dataset:{tableSize:''}});
+    const search = makeEl('input',{dataset:{tableSearch:''}});
+    const filter = makeEl('select',{dataset:{tableFilter:'status'}});
+    const next = makeEl('button',{dataset:{tablePage:'next'}});
+    const info = makeEl('span',{dataset:{tableInfo:''}});
+    box.append(size,search,filter,info,next);
+    for (let i=0;i<30;i++) box.append(makeEl('tr',{dataset:{row:'',search:'employee',status:'late'}}));
+    shell.append(box);
+    root.append(shell);
+    return {app:mountApp(root,'/admin/dashboard',{storage}),size,search,filter,next,info};
+  }
+  const a=table('main','owner');
+  a.size.value='25';
+  await a.app.emit('change',{target:a.size});
+  a.search.value='empl';
+  await a.app.emit('input',{target:a.search});
+  a.filter.value='late';
+  await a.app.emit('change',{target:a.filter});
+  await a.app.emit('click',{target:a.next});
+  const stored=Object.fromEntries(a.app.store);
+  const b=table('main','owner',stored);
+  assert.equal(b.info.textContent,'Showing 26 to 30 of 30');
+  assert.equal(b.search.value,'empl');
+  assert.equal(b.filter.value,'late');
+  assert.equal(table('east','owner',stored).search.value,'');
+  assert.equal(table('main','manager',stored).search.value,'');
+});
+
+test('HTML upstream failures, session expiry and timeouts give actionable feedback', async () => {
+  const {ctx,timers} = mountApp(makeEl('body'),'/admin/dashboard');
+  ctx.fetch = async () => ({ok:false,status:502,json(){throw new SyntaxError('HTML');}});
+  await assert.rejects(ctx.send('/api/admin/settings'), /Service unavailable/);
+  let redirected;
+  ctx.location.replace = value => { redirected=value; };
+  ctx.fetch = async () => ({ok:false,status:401,json: async () => ({error:'Sign in'})});
+  await assert.rejects(ctx.send('/api/admin/settings'), /Sign in/);
+  assert.match(redirected,/^\/admin\/login\?next=/);
+  ctx.fetch = (_,options) => new Promise((resolve,reject) => {
+    options.signal.addEventListener('abort', () => reject(new Error('aborted')));
+  });
+  const result = ctx.send('/api/admin/settings');
+  timers.at(-1).fn();
+  await assert.rejects(result,/timed out/);
 });

@@ -19,7 +19,7 @@
 <label>Chat ID<input name="telegram_chat_id" value="{{ org.telegram_chat_id or '' }}"></label>
 <label class="check"><input type="checkbox" name="telegram_notify_enabled" {% if org.telegram_notify_enabled %}checked{% endif %}> Enable Alert</label>
 <label class="check"><input type="checkbox" name="telegram_send_selfie" {% if org.telegram_send_selfie %}checked{% endif %}> Attach Selfie</label>
-<div class="form-actions"><button class="primary">Save Alert</button><button type="button" data-test>Test Connection</button></div>
+<div class="form-actions"><button class="primary">Save Alert</button><button type="button" data-test>Test Connection</button>{% if org.configured %}<button type="button" class="danger" data-remove-token>Remove Token</button>{% endif %}</div>
 </form></section></div>
 <dialog id="shift" data-title-add="Add Shift" data-title-edit="Edit Shift">
 <div class="dialog-head"><h2 data-dialog-title>Shift Info</h2>{{ dialog_close('Close shift dialog') }}</div>

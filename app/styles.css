@@ -319,3 +319,16 @@ body:has(#sticker[open]) > :not(#sticker), #sticker button, #sticker a {display:
 #sticker {position:static;max-height:none;box-shadow:none}
 #sticker::backdrop {background:white}
 }
+
+.skip-link {position:fixed;left:12px;top:-150px;z-index:60;background:white;color:var(--ink);border-radius:12px;padding:12px}
+.skip-link:focus {top:10px}
+.history-filters {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));gap:14px;align-items:end}
+.history-filters label,.history-filters input,.history-filters select {min-width:0;max-width:100%}
+.history-detail {display:grid;gap:5px;justify-items:start;white-space:normal;overflow-wrap:anywhere;max-width:25ch}
+@media(min-width:801px) and (max-height:890px){
+  aside {padding-top:18px;gap:18px}
+  .nav-drawer {gap:16px}
+  nav {gap:3px}
+  nav a {padding:9px 12px}
+}
+@media(max-width:800px){.history-detail {justify-items:end}}

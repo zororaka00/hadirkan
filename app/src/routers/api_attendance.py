@@ -8,10 +8,9 @@ router = SubRouter(prefix="/api/attendance")
 
 
 @router.post("/submit")
-@endpoint("EMPLOYEE")
+@endpoint("EMPLOYEE", detached=True)
 async def record(request, conn, user, data):
     result = await submit(
-        conn,
         user,
         field(data, "token", 6, "[0-9]{6}"),
         field(data, "selfie_base64", 204800),

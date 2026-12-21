@@ -2,7 +2,6 @@ FROM node:22-alpine AS frontend
 WORKDIR /build
 COPY package*.json ./
 RUN npm ci --ignore-scripts --no-fund --no-audit
-COPY scripts/vendor.mjs scripts/
 COPY styles.css ./
 COPY src/templates/ src/templates/
 RUN npm run build
@@ -19,4 +18,5 @@ COPY src/ src/
 COPY --from=frontend /build/src/static/ src/static/
 USER 10001
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:'+os.environ['PORT']+'/health',timeout=4)"
 CMD ["python", "src/main.py", "--log-level", "WARNING"]

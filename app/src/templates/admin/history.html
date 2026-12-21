@@ -1,0 +1,59 @@
+{% extends 'admin/layout.html' %}
+{% from '_macros.html' import dialog_close %}
+{% set f = result.filters %}
+{% block content %}
+<section class="panel">
+<div class="head-inline"><h3>Attendance Record</h3><span class="sub">{{ user.timezone }}</span></div>
+<form class="history-filters mb-5" method="get">
+<input type="hidden" name="branch" value="{{ user.organization_id }}">
+<label>From<input type="date" name="from" value="{{ f.from }}" required></label>
+<label>To<input type="date" name="to" value="{{ f.to }}" required></label>
+<label>Employee<select name="employee"><option value="">All</option>
+{% for e in employees %}<option value="{{ e.id }}" {% if f.employee==e.id|string %}selected{% endif %}>{{ e.name }} · {{ e.phone }}</option>{% endfor %}
+</select></label>
+<label>Counter<select name="device"><option value="">All</option>
+{% for d in devices %}<option value="{{ d.id }}" {% if f.device==d.id|string %}selected{% endif %}>{{ d.name }} · {{ d.device_code }}</option>{% endfor %}
+</select></label>
+<label>Status<select name="status">
+{% for value,label in [('','All'),('late','Late'),('ontime','On Time'),('incomplete','Incomplete'),('manual','Manual')] %}
+<option value="{{ value }}" {% if value==f.status %}selected{% endif %}>{{ label }}</option>{% endfor %}
+</select></label>
+<label>Per Page<select name="size">{% for n in [10,25,50,100] %}<option value="{{ n }}" {% if n==result.size %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+<div class="action-cell"><button class="primary">Apply</button><a href="{{ branch_query }}" class="button">Reset</a></div>
+</form>
+<p class="sub mb-4">Select up to 366 days. Incomplete includes shifts still in progress.</p>
+<div class="scroll table-wrap"><table class="data-table">
+<thead><tr><th>Employee</th><th>When</th><th>Attendance</th><th>Counter</th><th>Action</th></tr></thead>
+<tbody>
+{% for r in result.records %}
+{% set stamp = r.recorded_at.strftime('%d %b %Y · %H:%M') %}
+<tr data-row>
+<td data-label="Employee" class="cell-primary">{{ r.name }}</td>
+<td data-label="When">{{ stamp }}</td>
+<td data-label="Attendance"><div class="history-detail">{{ r.type.replace('_',' ').title() }}
+{% if r.late_minutes %}<small>{{ r.late_minutes }} min late</small>{% endif %}
+{% if r.incomplete %}<span class="pill">Incomplete</span>{% endif %}
+{% if r.manual_entry %}<small>Manual · {{ r.author }}</small><small>{{ r.manual_reason }}</small>{% endif %}</div></td>
+<td data-label="Counter">{{ r.device }}</td>
+<td data-label="Action" class="cell-actions"><div class="action-cell">
+{% if r.has_photo %}<button type="button" data-photo="{{ r.id }}" data-photo-name="{{ r.name }}" data-photo-meta="{{ stamp }} · {{ r.device }}">Selfie</button>
+{% else %}<small>{{ 'Manual' if r.manual_entry else 'Photo expired' }}</small>{% endif %}
+{% if r.incomplete %}<button type="button" data-checkout="{{ r.id }}" data-summary="{{ r.name }} · {{ stamp }} · {{ user.timezone }}" data-start="{{ r.recorded_at.strftime('%Y-%m-%dT%H:%M') }}">Add Clock Out</button>{% endif %}
+</div></td></tr>
+{% else %}<tr><td class="empty-cell" colspan="5">No matching attendance.</td></tr>{% endfor %}
+</tbody></table></div>
+<div class="table-pager"><span>{{ result.total }} total · Page {{ result.page }} of {{ result.pages }}</span>
+<div class="pager-nav">{% if result.page>1 %}<a class="button" href="?{{ query }}&amp;page={{ result.page-1 }}">Prev</a>{% endif %}
+{% if result.page<result.pages %}<a class="button" href="?{{ query }}&amp;page={{ result.page+1 }}">Next</a>{% endif %}</div></div>
+</section>
+{% include 'admin/preview.html' %}
+<dialog id="correction" aria-labelledby="correction-title">
+<div class="dialog-head"><h2 id="correction-title">Add Clock Out</h2>{{ dialog_close() }}</div>
+<p class="sub"></p>
+<form method="post">
+<label>Clock Out<input type="datetime-local" name="checkout" required></label>
+<label>Reason<input name="reason" maxlength="500" required></label>
+<small>Use branch time within 16 hours of clock in. Your name and reason will be recorded. This entry cannot be edited.</small>
+<div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save Clock Out</button></div>
+</form></dialog>
+{% endblock %}

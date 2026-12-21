@@ -1,170 +1,7 @@
 'use strict';
-const find = selector => document.querySelector(selector);
-const loginPage = ['/login', '/admin/login'].includes(location.pathname);
-const pendingDestination = loginPage ? new URLSearchParams(location.search).get('next') || '' : '';
-if (loginPage) history.replaceState(null, '', location.pathname);
-window.addEventListener('pageshow', event => {
-  if (event.persisted && location.pathname.startsWith('/admin/')) location.reload();
-});
-
 const PAGE_SIZES = [10, 25, 50, 100];
-const FLASH_KEY = 'hadirkan_toast';
-const TOAST_MAX = 3;
-const TOAST_DURATIONS = { success: 3800, info: 3800, warning: 4600, error: 5500 };
-const TOAST_ICONS = {
-  success: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/></svg>',
-  error: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></svg>',
-  warning: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4m0 4h.01"/></svg>',
-  info: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4m0-4h.01"/></svg>'
-};
 const tableState = new Map();
 let savedFocus = null;
-
-function mountToastHost(host) {
-  if (!host) return;
-  if (typeof host.showPopover === 'function') {
-    if (!host.hasAttribute('popover')) host.setAttribute('popover', 'manual');
-    if (host.parentNode !== document.body && document.body && typeof document.body.append === 'function') {
-      document.body.append(host);
-    }
-    host.hidden = false;
-    try { host.hidePopover(); } catch {}
-    try { host.showPopover(); } catch {}
-    return;
-  }
-  const target = find('dialog[open]') || document.body;
-  if (target && host.parentNode !== target && typeof target.append === 'function') {
-    target.append(host);
-  }
-  host.hidden = false;
-}
-
-function hideToastHostIfEmpty(host) {
-  if (!host) return;
-  const remaining = host.children ? host.children.length : 0;
-  if (remaining > 0) return;
-  if (typeof host.hidePopover === 'function') {
-    try { host.hidePopover(); } catch {}
-  }
-  host.hidden = true;
-}
-
-function dismissToast(item, host) {
-  if (!item || item.dataset.closing === 'true') return;
-  item.dataset.closing = 'true';
-  clearTimeout(item._timer);
-  if (item.classList) item.classList.add('toast-leaving');
-  const finish = () => {
-    if (typeof item.remove === 'function') item.remove();
-    else if (host && Array.isArray(host.children)) {
-      const idx = host.children.indexOf(item);
-      if (idx >= 0) host.children.splice(idx, 1);
-    }
-    hideToastHostIfEmpty(host);
-  };
-  setTimeout(finish, 180);
-}
-
-function notice(text, type = 'info', duration) {
-  const host = find('#notice');
-  if (!host) return;
-  const kind = TOAST_DURATIONS[type] ? type : 'info';
-  const ttl = typeof duration === 'number' && duration > 0 ? duration : TOAST_DURATIONS[kind];
-
-  // Minimal DOM fallback for unit-test stubs without createElement
-  if (typeof document.createElement !== 'function') {
-    (find('dialog[open]') || document.body).append(host);
-    host.textContent = text;
-    host.hidden = false;
-    clearTimeout(notice.timer);
-    notice.timer = setTimeout(() => { host.hidden = true; }, ttl);
-    return;
-  }
-
-  mountToastHost(host);
-  while (host.children.length >= TOAST_MAX) {
-    const oldest = host.children[0];
-    clearTimeout(oldest._timer);
-    if (typeof oldest.remove === 'function') oldest.remove();
-    else host.children.shift();
-  }
-
-  const toast = document.createElement('div');
-  toast.className = 'toast toast-' + kind;
-  toast.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-  toast.setAttribute('aria-live', kind === 'error' ? 'assertive' : 'polite');
-  if (toast.style && typeof toast.style.setProperty === 'function') {
-    toast.style.setProperty('--toast-duration', ttl + 'ms');
-  }
-
-  const icon = document.createElement('span');
-  icon.className = 'toast-icon';
-  icon.innerHTML = TOAST_ICONS[kind];
-
-  const body = document.createElement('span');
-  body.className = 'toast-text';
-  body.textContent = text;
-
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.className = 'toast-close';
-  close.setAttribute('aria-label', 'Dismiss notification');
-  close.dataset.toastDismiss = '';
-  close.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
-
-  const bar = document.createElement('span');
-  bar.className = 'toast-progress';
-  bar.setAttribute('aria-hidden', 'true');
-
-  toast.append(icon, body, close, bar);
-  host.append(toast);
-
-  let remaining = ttl;
-  let startedAt = Date.now();
-  const schedule = () => {
-    startedAt = Date.now();
-    clearTimeout(toast._timer);
-    toast._timer = setTimeout(() => dismissToast(toast, host), remaining);
-  };
-  const pause = () => {
-    clearTimeout(toast._timer);
-    remaining = Math.max(400, remaining - (Date.now() - startedAt));
-    if (toast.classList) toast.classList.add('toast-paused');
-  };
-  const resume = () => {
-    if (toast.dataset.closing === 'true') return;
-    if (toast.classList) toast.classList.remove('toast-paused');
-    schedule();
-  };
-
-  if (typeof toast.addEventListener === 'function') {
-    toast.addEventListener('mouseenter', pause);
-    toast.addEventListener('mouseleave', resume);
-    toast.addEventListener('focusin', pause);
-    toast.addEventListener('focusout', resume);
-  }
-  schedule();
-  return toast;
-}
-
-function flashNotice(text, type = 'success') {
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.setItem(FLASH_KEY, JSON.stringify({ text, type }));
-    }
-  } catch {}
-}
-
-function consumeFlashNotice() {
-  try {
-    if (typeof sessionStorage === 'undefined') return;
-    const raw = sessionStorage.getItem(FLASH_KEY);
-    if (!raw) return;
-    sessionStorage.removeItem(FLASH_KEY);
-    const parsed = JSON.parse(raw);
-    if (parsed && parsed.text) notice(parsed.text, parsed.type || 'success');
-  } catch {}
-}
 
 function confirmAction({ title = 'Confirm Action', message = 'Continue with this action?', confirmLabel = 'Confirm', danger = false } = {}) {
   const dialog = find('#confirm-dialog');
@@ -237,47 +74,6 @@ async function copyFieldValue(button) {
   }
 }
 
-// Use the branch of the rendered page, even when another tab changes branch.
-function branchUrl(url) {
-  const branch = find('.shell')?.dataset.branch;
-  if (!branch || !url.startsWith('/api/admin/')) return url;
-  return url + (url.includes('?') ? '&' : '?') + 'branch=' + encodeURIComponent(branch);
-}
-
-async function send(url, method = 'POST', data = {}) {
-  const response = await fetch(branchUrl(url), {
-    method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
-  });
-  const result = await response.json();
-  if (!response.ok) {
-    const error = new Error(result.error || 'Unable to save. Try again.');
-    error.status = response.status;
-    throw error;
-  }
-  return result;
-}
-
-async function finishSignIn(role) {
-  const admin = location.pathname === '/admin/login' || location.pathname === '/setup';
-  const response = await fetch('/api/auth/session', {
-    credentials: 'same-origin', cache: 'no-store', redirect: 'error'
-  });
-  if (!response.ok && response.status !== 401) {
-    throw new Error('Could not verify your session. Please try again.');
-  }
-  const validRole = admin ? ['ADMIN', 'SUPER_ADMIN'].includes(role) : role === 'EMPLOYEE';
-  if (response.status === 401 || !validRole ||
-      (await response.json()).role !== role) {
-    notice('Your browser rejected the session cookie. Open the site over HTTPS or http://localhost.', 'error');
-    return;
-  }
-  const allowed = admin ? /^\/admin\/(dashboard|branches|admins|devices|reports|employees|settings)(?:\?branch=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/ :
-    /^\/attendance(?:\?t=[0-9]{6})?$/;
-  const ownerOnly = pendingDestination.startsWith('/admin/admins') && role !== 'SUPER_ADMIN';
-  location.replace(!ownerOnly && allowed.test(pendingDestination) ? pendingDestination :
-    admin ? '/admin/dashboard' : '/attendance');
-}
-
 function credentials(data) {
   const dialog = find('#credentials');
   for (const key of ['device_code', 'secret_key']) {
@@ -285,20 +81,6 @@ function credentials(data) {
   }
   dialog.showModal();
   dialog.onclose = () => location.reload();
-}
-
-function toggleSecret(button) {
-  const field = button.closest && button.closest('.secret-field');
-  const input = field && field.querySelector('input');
-  if (!input) return;
-  const show = input.type === 'password';
-  input.type = show ? 'text' : 'password';
-  button.setAttribute('aria-pressed', String(show));
-  const label = button.getAttribute('aria-label') || 'Show value';
-  button.setAttribute(
-    'aria-label',
-    show ? label.replace(/^Show\b/i, 'Hide') : label.replace(/^Hide\b/i, 'Show')
-  );
 }
 
 function resetSecretFields(container) {
@@ -318,6 +100,7 @@ function refreshAccess(form, selectVisible) {
   const boxes = form.querySelectorAll('[name="branch_ids"]');
   let selected = 0, visible = 0, marked = 0;
   for (const box of boxes) {
+    if (box.disabled) continue;
     const label = box.closest('label');
     label.hidden = !label.textContent.toLowerCase().includes(search);
     if (!label.hidden) {
@@ -333,13 +116,18 @@ function refreshAccess(form, selectVisible) {
   all.indeterminate = marked > 0 && marked < visible;
   form.querySelector('[data-all-label]').textContent = search ? 'Select results' : 'Select all';
   form.querySelector('[data-branch-empty]').hidden = visible > 0;
-  form.querySelector('[data-branch-count]').textContent = selected + ' of ' + boxes.length + ' selected';
+  form.querySelector('[data-branch-count]').textContent = selected + ' of ' + Array.from(boxes).filter(b => !b.disabled).length + ' selected';
 }
 
 function initAdminForm(form, row) {
   const editing = Boolean(row.id);
   for (const input of form.querySelectorAll('[name="branch_ids"]')) {
     input.checked = (row.branch_ids || []).includes(input.value);
+    const archived = input.closest('[data-archived-access]');
+    if (archived) {
+      input.disabled = !input.checked;
+      archived.hidden = input.disabled;
+    }
   }
   for (const name of ['password', 'confirm_password']) {
     const input = form.elements.namedItem(name);
@@ -360,6 +148,10 @@ function setNavOpen(open) {
   shell.classList.toggle('nav-open', open);
   if (document.body && document.body.classList) {
     document.body.classList.toggle('nav-locked', open);
+  }
+  for (const selector of ['main', '.rail-top', '.skip-link']) {
+    const section = find(selector);
+    if (section) section.inert = open;
   }
   const backdrop = find('.nav-backdrop');
   if (backdrop) backdrop.hidden = !open;
@@ -387,11 +179,21 @@ function pageList(current, total) {
   return pages;
 }
 
+function storageKey(box) {
+  const shell = find('.shell')?.dataset;
+  return ['hadirkan', shell?.account, location.pathname, shell?.branch, box.dataset.table].join(':');
+}
+
 function stateFor(box) {
   const key = box.dataset.table || 'default';
   if (!tableState.has(key)) {
     const fallback = Number(box.dataset.defaultSize);
-    tableState.set(key, {
+    try {
+      const stored = JSON.parse(sessionStorage.getItem(storageKey(box)));
+      if (stored && typeof stored.search === 'string' && stored.filters && typeof stored.filters === 'object'
+          && PAGE_SIZES.includes(stored.size) && Number.isInteger(stored.page)) tableState.set(key, stored);
+    } catch {}
+    if (!tableState.has(key)) tableState.set(key, {
       search: '',
       filters: {},
       size: PAGE_SIZES.includes(fallback) ? fallback : 10,
@@ -418,6 +220,7 @@ function renderTable(box) {
   const rows = Array.from(box.querySelectorAll('tbody tr[data-row]'));
   const terms = state.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const activeFilters = Object.entries(state.filters).filter(([, v]) => Boolean(v));
+  const multi = (box.dataset.filterMulti || '').split(',');
   const matched = rows.filter(row => {
     const haystack = (row.dataset.search || row.textContent || '').toLowerCase();
     for (const term of terms) {
@@ -425,7 +228,7 @@ function renderTable(box) {
     }
     for (const [key, expected] of activeFilters) {
       const raw = row.dataset[key] || '';
-      const values = raw.split(',').map(item => item.trim());
+      const values = multi.includes(key) ? raw.split(',') : [raw];
       if (!values.includes(expected)) return false;
     }
     return true;
@@ -437,6 +240,7 @@ function renderTable(box) {
   const total = matched.length;
   const totalPages = Math.max(1, Math.ceil(total / state.size));
   state.page = Math.min(Math.max(1, state.page), totalPages);
+  try { sessionStorage.setItem(storageKey(box), JSON.stringify(state)); } catch {}
   const start = (state.page - 1) * state.size;
   const end = Math.min(start + state.size, total);
   const visible = new Set(matched.slice(start, end));
@@ -486,18 +290,53 @@ function initTables(root) {
   for (const box of root.querySelectorAll('[data-table]')) renderTable(box);
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+function initAdmin() {
   initTables(document);
-  consumeFlashNotice();
-});
-if (typeof document.querySelectorAll === 'function') {
-  initTables(document);
-  consumeFlashNotice();
+  find('#credentials')?.addEventListener('cancel', event => event.preventDefault());
+  window.matchMedia?.('(max-width: 800px)').addEventListener('change', () => setNavOpen(false));
+  const panel = find('[data-dashboard]');
+  if (panel) startRefresh(panel);
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initAdmin, {once:true});
+else initAdmin();
+
+function startRefresh(panel) {
+  let busy = false;
+  const warning = find('[data-refresh-error]');
+  async function refresh() {
+    if (busy || document.hidden || find('dialog[open]')) return;
+    busy = true;
+    try {
+      const html = await requestWithTimeout(panel.dataset.dashboard, {
+        cache: 'no-store', redirect: 'manual', headers: {'X-Dashboard':'1'}
+      }, response => {
+        if ([401,403].includes(response.status) || response.type === 'opaqueredirect') {
+          adminSignIn();
+          return null;
+        }
+        if (!response.ok) throw new Error();
+        return response.text();
+      });
+      if (!html || document.hidden || find('dialog[open]')) return;
+      const fragment = document.createElement('template');
+      fragment.innerHTML = html;
+      if (!fragment.content.querySelector('[data-table="activity"]') || fragment.content.querySelector('main')) throw new Error();
+      rememberFocus(panel);
+      panel.replaceChildren(fragment.content);
+      restoreFocus(panel);
+      warning.hidden = true;
+    } catch {
+      warning.hidden = false;
+    } finally {
+      busy = false;
+    }
+  }
+  setInterval(refresh, 30000);
+  document.addEventListener('visibilitychange', refresh);
 }
 
-document.addEventListener('htmx:beforeSwap', event => {
+function rememberFocus(target) {
   const active = document.activeElement;
-  const target = event.target;
   if (!active || !target || typeof target.contains !== 'function' || !target.contains(active)) {
     savedFocus = null;
     return;
@@ -515,10 +354,10 @@ document.addEventListener('htmx:beforeSwap', event => {
     start: typeof active.selectionStart === 'number' ? active.selectionStart : null,
     end: typeof active.selectionEnd === 'number' ? active.selectionEnd : null
   };
-});
+}
 
-document.addEventListener('htmx:afterSwap', event => {
-  initTables(event.target);
+function restoreFocus(target) {
+  initTables(target);
   if (!savedFocus || typeof document.querySelector !== 'function') return;
   const box = document.querySelector('[data-table="' + savedFocus.table + '"]');
   if (box) {
@@ -534,7 +373,7 @@ document.addEventListener('htmx:afterSwap', event => {
     }
   }
   savedFocus = null;
-});
+}
 
 document.addEventListener('input', event => {
   const input = event.target;
@@ -555,6 +394,7 @@ document.addEventListener('change', event => {
   if (target.name === 'branch_ids') return refreshAccess(target.form);
   if (target.matches('[data-branch-picker]')) {
     const query = new URLSearchParams(location.search);
+    for (const key of ['page','employee','device','search','action']) query.delete(key);
     query.set('branch', target.value);
     location.assign(location.pathname + '?' + query.toString());
   } else if (target.matches('[data-table-filter]')) {
@@ -582,10 +422,11 @@ document.addEventListener('keydown', event => {
 
 document.addEventListener('submit', async event => {
   const form = event.target;
-  if (!form.dataset.api) return;
+  if (!form.dataset.api?.startsWith('/api/admin/')) return;
   event.preventDefault();
   const fields = new FormData(form);
   const data = Object.fromEntries(fields);
+  normalizePhone(data);
   for (const box of form.querySelectorAll('[type=checkbox]')) {
     if (box.name && box.name !== 'branch_ids') data[box.name] = box.checked;
   }
@@ -612,14 +453,7 @@ document.addEventListener('submit', async event => {
   try {
     const result = await send(form.dataset.api + (id ? '/' + id : ''),
       id ? 'PATCH' : form.dataset.method || 'POST', data);
-    if (result.role) {
-      if (location.pathname === '/setup') {
-        form.reset();
-        form.hidden = true;
-        find('#setup-complete').hidden = false;
-      }
-      await finishSignIn(result.role);
-    } else if (form.dataset.api === '/api/admin/branches') {
+    if (form.dataset.api === '/api/admin/branches') {
       flashNotice('Branch created. Add your team and devices here.', 'success');
       location.assign('/admin/dashboard?branch=' + encodeURIComponent(result.id));
     } else if (result.secret_key) {
@@ -657,14 +491,6 @@ document.addEventListener('click', async event => {
   }
   const opt = button.dataset;
   try {
-    if ('toastDismiss' in opt) {
-      dismissToast(button.closest('.toast'), find('#notice'));
-      return;
-    }
-    if ('toggleSecret' in opt) {
-      toggleSecret(button);
-      return;
-    }
     if ('copyField' in opt) {
       await copyFieldValue(button);
       return;
@@ -701,11 +527,38 @@ document.addEventListener('click', async event => {
       return;
     }
     if ('close' in opt) button.closest('dialog').close();
-    if ('refresh' in opt) location.reload();
     if ('print' in opt) window.print();
-    if ('logout' in opt) {
-      await send('/api/auth/logout');
-      location.replace(location.pathname.startsWith('/admin/') ? '/admin/login' : '/login');
+    if (opt.archive || opt.restore) {
+      const close = !!opt.archive;
+      if (await confirmAction({
+        title: close ? 'Archive Branch' : 'Restore Branch',
+        message: close ? 'Pause access and attendance at ' + opt.name + '? Records will be kept.'
+          : 'Reopen ' + opt.name + ' and resume access for assigned staff?',
+        confirmLabel: close ? 'Archive' : 'Restore', danger: close
+      })) {
+        await send('/api/admin/branches/' + (opt.archive || opt.restore), 'PATCH', {archived:close});
+        flashNotice(close ? 'Branch archived.' : 'Branch restored.');
+        location.assign('/admin/branches');
+      }
+      return;
+    }
+    if ('removeToken' in opt) {
+      if (await confirmAction({title:'Remove Token', message:'Remove the saved bot token and turn off alerts?', confirmLabel:'Remove', danger:true})) {
+        await send('/api/admin/settings','PATCH',{telegram_bot_token:null, telegram_notify_enabled:false});
+        flashNotice('Token removed. Alerts disabled.');
+        location.reload();
+      }
+      return;
+    }
+    if (opt.checkout) {
+      const dialog = find('#correction');
+      const form = dialog.querySelector('form');
+      form.reset();
+      form.dataset.api = '/api/admin/history/' + opt.checkout + '/checkout';
+      form.elements.checkout.min = opt.start;
+      dialog.querySelector('p').textContent = opt.summary;
+      dialog.showModal();
+      return;
     }
     if ('test' in opt) {
       const prev = button.textContent;
@@ -795,6 +648,8 @@ document.addEventListener('click', async event => {
       form.reset();
       resetSecretFields(form);
       form.dataset.id = row.id || '';
+      const pinHint = form.querySelector('[data-pin-hint]');
+      if (pinHint) pinHint.hidden = !row.id;
       const heading = dialog.querySelector('[data-dialog-title]');
       if (heading) {
         heading.textContent = row.id
@@ -807,6 +662,7 @@ document.addEventListener('click', async event => {
         if (input.name === 'branch_ids') continue;
         if (!Object.hasOwn(row, input.name)) continue;
         if (input.type === 'checkbox') input.checked = row[input.name];
+        else if (input.type === 'time') input.value = row[input.name].slice(0, 5);
         else input.value = row[input.name] ?? '';
       }
       if (opt.open === 'admin-account') {

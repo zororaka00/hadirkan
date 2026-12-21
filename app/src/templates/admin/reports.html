@@ -5,7 +5,7 @@
 <div class="report-toolbar">
 <form class="report-period">
 <input type="hidden" name="branch" value="{{ user.organization_id }}">
-<label class="report-month"><span>Payroll Month</span><input type="month" name="month" required value="{{ month }}"></label>
+<label class="report-month"><span>Payroll Month</span><input type="month" placeholder="YYYY&#45;MM" pattern="[0-9]{4}&#45;(0[1-9]|1[0-2])" name="month" required value="{{ month }}"></label>
 <button class="primary">Apply</button>
 </form>
 <div class="report-exports">{% for fmt in ['xlsx','csv'] %}<a class="button" href="/api/admin/reports/monthly?branch={{ user.organization_id }}&amp;month={{ month }}&amp;format={{ fmt }}">Export {{ fmt.upper() }}</a>{% endfor %}</div>
@@ -23,36 +23,39 @@
 <div class="summary-item"><span>Work Hour</span><strong>{{ '%.2f'|format(total_hours) }}</strong></div>
 </div>
 {% endif %}
-<div class="table-box" data-table="reports" data-default-size="10">
+<div class="table-box" data-table="reports" data-filter-multi="status" data-default-size="10">
 <div class="table-controls">
 <label class="table-search"><span class="sr-only">Search report</span><input type="search" data-table-search placeholder="Search name or phone"></label>
 <div class="table-filters">
 <select data-table-filter="status" aria-label="Filter by status">
-<option value="">All Status</option>
+<option value="">Any Status</option>
 <option value="present">Present</option>
 <option value="absent">Absent</option>
-<option value="late">Has Late</option>
+<option value="incomplete">Incomplete</option>
+<option value="late">Late</option>
 <option value="ontime">On Time</option>
 </select>
 <button type="button" class="quiet table-reset" data-table-reset hidden>Reset</button>
 </div>
 </div>
-<div class="scroll table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Phone</th><th class="num">Attendance</th><th class="num">Late Count</th><th class="num">Late (min)</th><th class="num">Work Hour</th></tr></thead><tbody>
+<div class="scroll table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Phone</th><th class="num">Attendance</th><th class="num">Late Count</th><th class="num">Late (min)</th><th class="num">Incomplete</th><th class="num">Work Hour</th></tr></thead><tbody>
 {% for r in rows %}
 {% set tags = ['present' if r.attendance_days > 0 else 'absent'] %}
 {% if r.attendance_days > 0 %}{% set tags = tags + ['late' if r.late_count > 0 else 'ontime'] %}{% endif %}
+{% if r.incomplete_shifts %}{% set tags = tags + ['incomplete'] %}{% endif %}
 <tr data-row data-search="{{ (r.name ~ ' ' ~ r.phone)|lower }}" data-status="{{ tags|join(',') }}">
-<td data-label="Employee" class="cell-primary">{{ r.name }}</td>
+<td data-label="Employee" class="cell-primary">{{ r.name }}{% if r.status=='Inactive' %} <span class="pill">Inactive</span>{% endif %}</td>
 <td data-label="Phone">{{ r.phone }}</td>
 <td data-label="Attendance" class="num">{{ r.attendance_days }}</td>
 <td data-label="Late Count" class="num">{{ r.late_count }}</td>
 <td data-label="Late (min)" class="num">{{ r.late_minutes }}</td>
+<td data-label="Incomplete" class="num">{{ r.incomplete_shifts }}</td>
 <td data-label="Work Hour" class="num">{{ '%.2f'|format(r.worked_hours) }}</td>
 </tr>
-{% else %}<tr data-empty-initial><td colspan="6" class="empty-cell">No employee in this branch.</td></tr>{% endfor %}
-<tr data-empty-filtered hidden><td colspan="6" class="empty-cell">No matching record found.</td></tr>
+{% else %}<tr data-empty-initial><td colspan="7" class="empty-cell">No employee in this branch.</td></tr>{% endfor %}
+<tr data-empty-filtered hidden><td colspan="7" class="empty-cell">No matching record found.</td></tr>
 </tbody></table></div>
 {{ table_pager() }}
 </div>
-<p class="sub mt-3">Work duration counts completed shift up to 16 hr, assigned to the clock in month. Time zone: {{ user.timezone }}.</p>
+<p class="sub mt-3">Incomplete includes open shifts. Hours count completed shifts of up to 16 hours in the month they started. Time zone · {{ user.timezone }}.</p>
 </section>{% endblock %}

@@ -3,7 +3,7 @@
 from db import many, one
 
 
-async def branches(conn, user, branch_id=None):
+async def branches(conn, user, branch_id=None, archived=False):
     """Use the same access rule for the picker and individual admin requests."""
     return await many(
         conn,
@@ -11,12 +11,13 @@ async def branches(conn, user, branch_id=None):
            FROM admin_workspace_access a JOIN organizations o ON a.organization_id=o.id
            JOIN users u ON u.id=a.admin_id
            WHERE a.admin_id=%(admin)s AND u.is_active AND u.session_version=%(version)s
-           AND (%(branch)s::uuid IS NULL OR o.id = %(branch)s)
+           AND (o.archived_at IS NOT NULL)=%(archived)s AND (%(branch)s::uuid IS NULL OR o.id = %(branch)s)
            ORDER BY is_home DESC, lower(o.name), o.slug""",
         {
             "admin": user["id"],
             "home": user["home_id"],
             "branch": branch_id,
+            "archived": archived,
             "version": user["session_version"],
         },
     )

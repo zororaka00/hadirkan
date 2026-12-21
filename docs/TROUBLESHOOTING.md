@@ -9,6 +9,12 @@
 | Device stays offline | Check the device code, key, clock and HTTPS certificate chain. Wait a minute. A custom CA requires rebuilding the firmware. A slow pulse confirms local readiness, not server delivery. |
 | Browser asks to scan again | Reopen the sticker or local shortcut. A saved HTTPS token URL expires. An already used window cannot record another event. After many attempts wait for the next minute. |
 | Camera missing | Use the phone's normal browser over trusted HTTPS. Grant camera permission, close competing camera apps and retry. Avoid embedded QR reader browsers. See [camera requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia). |
+| Health check returns 503 | Verify PostgreSQL access and check that `0006_operations` is applied. Copy the request ID for server log lookup. |
+| Sign in or heartbeat returns 429 | Wait one minute. Check [proxy settings](DEPLOY_SELFHOST.md#proxy-and-readiness) if unrelated clients share the limit. |
+| A write returns Unexpected request origin | Match PUBLIC_ORIGIN to the exact scheme, host and port. Ensure the proxy preserves Origin on writes, including logout. |
+| Missing clock out | In **History**, select the clock in date and **Incomplete**. Check whether the shift is still in progress before adding a clock out. |
+| Cannot find a branch or photo | Check archived branches in **Branch** as Super Admin. Check [retention](DEPLOY_SELFHOST.md#photo-retention). Manual clock outs have no photo. |
+| Admin forgot password | Follow [account recovery](DEPLOY_SELFHOST.md#account-recovery) on the server. |
 | Site asks for migrations | Run `make migrate-up` before setup. Check the database connection and applied versions if the message persists. |
 | Setup is closed | An administrator already exists. Use `/admin/login` instead. Employees use `/login`. |
 | No Branch menu | Rebuild the app and apply [the branch migration](DEPLOY_SELFHOST.md#upgrade-for-multiple-branches). **Switch Branch** appears once you have at least two branches. |

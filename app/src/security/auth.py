@@ -6,6 +6,7 @@ import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
+import db
 from config import settings
 from db import one
 
@@ -51,50 +52,63 @@ async def current(request, conn):
         return None
     return await one(
         conn,
-        """SELECT u.id,u.name,u.role,u.organization_id,u.session_version,
-        o.name AS shop,o.slug,o.timezone FROM users u JOIN organizations o ON u.organization_id=o.id
-        WHERE u.id=%s AND u.is_active AND u.session_version=%s""",
+        """SELECT u.id,u.name,u.email,u.role,u.organization_id,u.session_version,
+        o.name AS shop,o.slug,o.timezone,o.archived_at FROM users u JOIN organizations o ON u.organization_id=o.id
+        WHERE u.id=%s AND u.is_active AND u.session_version=%s AND (u.role!='EMPLOYEE' OR o.archived_at IS NULL)""",
         (claims["sub"], claims["v"]),
     )
 
 
-async def login(conn, data, admin):
-    async with limit, conn.transaction():
-        if admin:
-            user = await one(
-                conn,
-                """SELECT * FROM users WHERE role IN ('ADMIN','SUPER_ADMIN')
-                AND lower(email)=lower(%s) AND is_active FOR UPDATE""",
-                (data["email"],),
-            )
-        else:
-            user = await one(
-                conn,
-                """SELECT u.* FROM users u JOIN organizations o ON o.id=u.organization_id
-                WHERE u.role='EMPLOYEE' AND o.slug=%s AND u.phone=%s AND u.is_active FOR UPDATE OF u""",
-                (data["slug"], data["phone"]),
-            )
-        now = datetime.now(UTC)
-        if user and user["locked_until"] and user["locked_until"] > now:
-            return None
-        encoded = user["password_hash" if admin else "pin_hash"] if user else dummy
-        try:
-            await asyncio.to_thread(
-                hasher.verify, encoded or dummy, data["password" if admin else "pin"]
-            )
-        except (VerificationError, InvalidHashError):
-            if user:
-                count = user["failed_login_attempts"] + 1
-                await conn.execute(
-                    """UPDATE users SET failed_login_attempts=%s, locked_until=%s
-                    WHERE id=%s""",
-                    (count % 5, now + timedelta(minutes=15) if count >= 5 else None, user["id"]),
-                )
-            return None
-        if user and encoded:
-            await conn.execute(
-                "UPDATE users SET failed_login_attempts=0,locked_until=NULL WHERE id=%s",
-                (user["id"],),
-            )
-            return user
+async def password_matches(encoded, value):
+    try:
+        async with limit:
+            await asyncio.to_thread(hasher.verify, encoded or dummy, value)
+        return bool(encoded)
+    except (VerificationError, InvalidHashError):
+        return False
+
+
+async def hash_secret(value):
+    async with limit:
+        return await asyncio.to_thread(hasher.hash, value)
+
+
+async def login(data, admin):
+    if admin:
+        query = """SELECT u.* FROM users u WHERE u.role IN ('ADMIN','SUPER_ADMIN')
+        AND lower(u.email)=lower(%s) AND u.is_active AND EXISTS (
+            SELECT FROM admin_workspace_access a JOIN organizations o ON o.id=a.organization_id
+            WHERE a.admin_id=u.id AND o.archived_at IS NULL)"""
+        args = (data["email"],)
+    else:
+        query = """SELECT u.* FROM users u JOIN organizations o ON o.id=u.organization_id
+        WHERE u.role='EMPLOYEE' AND o.slug=%s AND o.archived_at IS NULL AND u.phone=%s AND u.is_active"""
+        args = (data["slug"], data["phone"])
+    async with db.pool.connection() as conn:
+        user = await one(conn, query, args)
+    if user and user["locked_until"] and user["locked_until"] > datetime.now(UTC):
         return None
+    key = "password_hash" if admin else "pin_hash"
+    encoded = user[key] if user else None
+    valid = await password_matches(encoded, data["password" if admin else "pin"])
+    if not user:
+        return None
+    # Recheck identity, credentials and lock under a short row lock. Parallel
+    # failures must count individually and cannot overwrite a new password.
+    async with db.pool.connection() as conn, conn.transaction():
+        fresh = await one(conn, query + " FOR UPDATE OF u", args)
+        now = datetime.now(UTC)
+        if (
+            not fresh
+            or fresh["id"] != user["id"]
+            or fresh[key] != encoded
+            or fresh["session_version"] != user["session_version"]
+            or (fresh["locked_until"] and fresh["locked_until"] > now)
+        ):
+            return None
+        count = 0 if valid else fresh["failed_login_attempts"] + 1
+        await conn.execute(
+            "UPDATE users SET failed_login_attempts=%s, locked_until=%s WHERE id=%s",
+            (count % 5, now + timedelta(minutes=15) if count >= 5 else None, fresh["id"]),
+        )
+        return fresh if valid else None

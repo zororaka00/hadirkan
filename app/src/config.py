@@ -1,6 +1,9 @@
+import logging
 from functools import lru_cache
+from ipaddress import ip_network
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet
 from pydantic import Field, model_validator
@@ -15,6 +18,8 @@ class Settings(BaseSettings):
     )
     database_url: str
     public_origin: str = "http://localhost:8080"
+    selfie_retention_days: int = Field(default=0, ge=0, le=36500)
+    trusted_proxies: str = ""
     setup_token: str = Field(default="", repr=False)
     jwt_secret: str = Field(min_length=32)
     app_encryption_key: str
@@ -34,6 +39,30 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate(self):
+        url = urlsplit(self.public_origin)
+        if (
+            url.scheme not in {"http", "https"}
+            or not url.hostname
+            or url.username is not None
+            or url.path not in ("", "/")
+            or "?" in self.public_origin
+            or "#" in self.public_origin
+            or any(c.isspace() for c in self.public_origin)
+            or "\\" in self.public_origin
+            or url.netloc.endswith(":")
+            or url.port == 0
+        ):
+            raise ValueError("PUBLIC_ORIGIN must be an HTTP or HTTPS origin without a path")
+        authority = url.netloc.lower()
+        if (url.scheme, url.port) in {("https", 443), ("http", 80)}:
+            authority = authority.rsplit(":", 1)[0]
+        self.public_origin = f"{url.scheme}://{authority}"
+        if url.scheme != "https" and url.hostname not in ("localhost", "127.0.0.1", "::1"):
+            logging.getLogger(__name__).warning(
+                "PUBLIC_ORIGIN needs HTTPS for secure sessions and camera access outside localhost"
+            )
+        for network in self.trusted_proxies.split():
+            ip_network(network)
         Fernet(self.app_encryption_key)
         if self.storage_driver == "s3" and not self.s3_bucket:
             raise ValueError("S3_BUCKET is required")
