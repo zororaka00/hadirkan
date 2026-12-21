@@ -1,7 +1,6 @@
 import asyncio
 import secrets
 from datetime import time
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from psycopg import sql
 from robyn import Response, SubRouter
@@ -11,13 +10,53 @@ from db import many, one
 from security.auth import hasher, limit
 from security.crypto import encrypt
 from security.dependencies import Problem, endpoint, field, redirect, reply, uid
+from services.admin_service import accounts, save_admin
+from services.branch_service import branches, create_branch
 from services.qr_service import lan_ip, sticker
 from services.report_service import export, month_for, monthly
+from services.setup_service import branch_details
 from services.storage_service import backend
 from services.telegram_service import deliver
 
 router = SubRouter(prefix="/api/admin")
 TABLES = {"employees": "users", "shifts": "shifts", "devices": "devices"}
+
+
+@router.get("/admins")
+@endpoint("SUPER_ADMIN")
+async def list_admins(request, conn, user, data):
+    return reply(await accounts(conn, user))
+
+
+@router.post("/admins")
+@endpoint("SUPER_ADMIN")
+async def add_admin(request, conn, user, data):
+    return reply(await save_admin(conn, user, data), 201)
+
+
+@router.patch("/admins/:id")
+@endpoint("SUPER_ADMIN")
+async def edit_admin(request, conn, user, data):
+    return reply(await save_admin(conn, user, data, uid(request.path_params["id"])))
+
+
+@router.get("/branches")
+@endpoint("ADMIN")
+async def list_branches(request, conn, user, data):
+    return reply(await branches(conn, user))
+
+
+@router.post("/branches")
+@endpoint("SUPER_ADMIN")
+async def add_branch(request, conn, user, data):
+    try:
+        details = branch_details(data.get("name"), data.get("slug"), data.get("timezone"))
+    except ValueError as exc:
+        raise Problem(400, str(exc)) from exc
+    branch = await create_branch(conn, user["id"], details)
+    if not branch:
+        raise Problem(409, "This branch code is already in use.")
+    return reply(branch, 201)
 
 
 async def listing(conn, org, resource):
@@ -200,9 +239,7 @@ async def photo(request, conn, user, data):
         raw = await store.get(row["selfie_key"])
     except FileNotFoundError as exc:
         raise Problem(404, "Image unavailable.") from exc
-    return Response(
-        200, {"Content-Type": row["selfie_mime"], "Cache-Control": "private, max-age=3600"}, raw
-    )
+    return Response(200, {"Content-Type": row["selfie_mime"]}, raw)
 
 
 @router.get("/reports/monthly")
@@ -214,11 +251,12 @@ async def report(request, conn, user, data):
     if fmt == "json":
         return reply(rows)
     raw, mime = await asyncio.to_thread(export, rows, fmt)
+    filename = f"attendance-{user['slug']}-{month}.{fmt}"
     return Response(
         200,
         {
             "Content-Type": mime,
-            "Content-Disposition": f'attachment; filename="attendance-{month}.{fmt}"',
+            "Content-Disposition": f'attachment; filename="{filename}"',
         },
         raw,
     )
@@ -231,13 +269,14 @@ async def update_settings(request, conn, user, data):
         org = await one(
             conn, "SELECT * FROM organizations WHERE id=%s FOR UPDATE", (user["organization_id"],)
         )
-        for key, size in (("name", 150), ("timezone", 64), ("slug", 100)):
-            if key in data:
-                org[key] = field(data, key, size, "[a-z0-9-]+" if key == "slug" else None)
         try:
-            ZoneInfo(org["timezone"])
-        except ZoneInfoNotFoundError as exc:
-            raise Problem(400, "Unknown time zone.") from exc
+            org["name"], org["slug"], org["timezone"] = branch_details(
+                data.get("name", org["name"]),
+                data.get("slug", org["slug"]),
+                data.get("timezone", org["timezone"]),
+            )
+        except ValueError as exc:
+            raise Problem(400, str(exc)) from exc
         for key in ("telegram_notify_enabled", "telegram_send_selfie"):
             if key in data:
                 org[key] = boolean(data, key)

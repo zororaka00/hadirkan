@@ -43,6 +43,6 @@ async def setup(request, conn, user, data):
         cursor = await create_workspace(conn, details)
         owner = await cursor.fetchone()
         if not owner:
-            raise Problem(409, "This workspace slug is already in use.")
+            raise Problem(409, "This branch code is already in use.")
         cookie = session_cookie(owner)
     return reply({"role": owner["role"]}, 201, **{"Set-Cookie": cookie})

@@ -11,6 +11,13 @@
 | Camera missing | Use the phone's normal browser over trusted HTTPS. Grant camera permission, close competing camera apps and retry. Avoid embedded QR reader browsers. See [camera requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia). |
 | Site asks for migrations | Run `make migrate-up` before setup. Check the database connection and applied versions if the message persists. |
 | Setup is closed | An administrator already exists. Use `/admin/login` instead. Employees use `/login`. |
+| No Branch menu | Rebuild the app and apply [the branch migration](DEPLOY_SELFHOST.md#upgrade-for-multiple-branches). **Switch Branch** appears once you have at least two branches. |
+| Branch code already in use | Pick a code unique to this installation. Adding a branch cannot claim another workspace. |
+| Branch not found | Open `/admin/branches` to check current access. A saved link may point to a branch that is no longer assigned. |
+| Missing Admin menu or Add Branch button | Both require Super Admin. For an upgraded owner, check that `0005_admin_roles` is applied and the updated app is running. |
+| Admin cannot see a new branch | Open **Admin** → **Edit** as Super Admin, select the branch and save. New branches require explicit access even after an earlier **Select all**. |
+| Signed out after an account update | Editing an admin invalidates previous sessions. Sign in again at `/admin/login` with the current email and password. Check **Active account** if login is still blocked. |
+| Missing staff or attendance | Check the branch above the page title, the report month and the local time zone. A new branch starts empty. |
 | Setup asks for a token | Use the value configured in `app/.env`. Keep it private and out of URLs. |
 | Browser rejected the session cookie | Use HTTPS or a local browser at `http://localhost` with the configured port. Allow first-party cookies. A plain HTTP LAN address cannot carry this Secure session. |
 | Sign-in returns 403 | Match PUBLIC_ORIGIN to the external scheme, host and port. Recreate the app container after editing configuration. |

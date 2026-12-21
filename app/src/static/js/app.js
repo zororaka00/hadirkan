@@ -207,6 +207,7 @@ function confirmAction({ title = 'Confirm Action', message = 'Continue with this
 }
 
 function saveMessageFor(api, isEdit) {
+  if (api === '/api/admin/admins') return isEdit ? 'Admin updated.' : 'Admin added.';
   if (api.includes('/employees')) return isEdit ? 'Employee updated.' : 'Employee added.';
   if (api.includes('/devices')) return isEdit ? 'Device updated.' : 'Device added.';
   if (api.includes('/shifts')) return isEdit ? 'Shift updated.' : 'Shift added.';
@@ -236,8 +237,15 @@ async function copyFieldValue(button) {
   }
 }
 
+// Use the branch of the rendered page, even when another tab changes branch.
+function branchUrl(url) {
+  const branch = find('.shell')?.dataset.branch;
+  if (!branch || !url.startsWith('/api/admin/')) return url;
+  return url + (url.includes('?') ? '&' : '?') + 'branch=' + encodeURIComponent(branch);
+}
+
 async function send(url, method = 'POST', data = {}) {
-  const response = await fetch(url, {
+  const response = await fetch(branchUrl(url), {
     method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
   });
   const result = await response.json();
@@ -257,14 +265,16 @@ async function finishSignIn(role) {
   if (!response.ok && response.status !== 401) {
     throw new Error('Could not verify your session. Please try again.');
   }
-  if (response.status === 401 || role !== (admin ? 'ADMIN' : 'EMPLOYEE') ||
+  const validRole = admin ? ['ADMIN', 'SUPER_ADMIN'].includes(role) : role === 'EMPLOYEE';
+  if (response.status === 401 || !validRole ||
       (await response.json()).role !== role) {
     notice('Your browser rejected the session cookie. Open the site over HTTPS or http://localhost.', 'error');
     return;
   }
-  const allowed = admin ? /^\/admin\/(dashboard|devices|reports|employees|settings)$/ :
+  const allowed = admin ? /^\/admin\/(dashboard|branches|admins|devices|reports|employees|settings)(?:\?branch=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/ :
     /^\/attendance(?:\?t=[0-9]{6})?$/;
-  location.replace(allowed.test(pendingDestination) ? pendingDestination :
+  const ownerOnly = pendingDestination.startsWith('/admin/admins') && role !== 'SUPER_ADMIN';
+  location.replace(!ownerOnly && allowed.test(pendingDestination) ? pendingDestination :
     admin ? '/admin/dashboard' : '/attendance');
 }
 
@@ -301,6 +311,46 @@ function resetSecretFields(container) {
     const label = button.getAttribute('aria-label') || 'Show value';
     button.setAttribute('aria-label', label.replace(/^Hide\b/i, 'Show'));
   }
+}
+
+function refreshAccess(form, selectVisible) {
+  const search = form.querySelector('[data-branch-search]')?.value.trim().toLowerCase() || '';
+  const boxes = form.querySelectorAll('[name="branch_ids"]');
+  let selected = 0, visible = 0, marked = 0;
+  for (const box of boxes) {
+    const label = box.closest('label');
+    label.hidden = !label.textContent.toLowerCase().includes(search);
+    if (!label.hidden) {
+      visible++;
+      if (selectVisible !== undefined) box.checked = selectVisible;
+      if (box.checked) marked++;
+    }
+    if (box.checked) selected++;
+  }
+  const all = form.querySelector('[data-all-branches]');
+  all.disabled = visible === 0;
+  all.checked = visible > 0 && marked === visible;
+  all.indeterminate = marked > 0 && marked < visible;
+  form.querySelector('[data-all-label]').textContent = search ? 'Select results' : 'Select all';
+  form.querySelector('[data-branch-empty]').hidden = visible > 0;
+  form.querySelector('[data-branch-count]').textContent = selected + ' of ' + boxes.length + ' selected';
+}
+
+function initAdminForm(form, row) {
+  const editing = Boolean(row.id);
+  for (const input of form.querySelectorAll('[name="branch_ids"]')) {
+    input.checked = (row.branch_ids || []).includes(input.value);
+  }
+  for (const name of ['password', 'confirm_password']) {
+    const input = form.elements.namedItem(name);
+    input.value = '';
+    input.required = !editing;
+  }
+  form.querySelector('[data-password-hint]').textContent = editing
+    ? 'Leave both fields blank to keep the password. Use at least 12 characters for a new one.'
+    : 'Use at least 12 characters.';
+  form.querySelector('[data-edit-hint]').hidden = !editing;
+  refreshAccess(form);
 }
 
 function setNavOpen(open) {
@@ -488,6 +538,7 @@ document.addEventListener('htmx:afterSwap', event => {
 
 document.addEventListener('input', event => {
   const input = event.target;
+  if (input?.matches?.('[data-branch-search]')) return refreshAccess(input.form);
   if (!input || !input.matches || !input.matches('[data-table-search]')) return;
   const box = input.closest('[data-table]');
   if (!box) return;
@@ -500,7 +551,13 @@ document.addEventListener('input', event => {
 document.addEventListener('change', event => {
   const target = event.target;
   if (!target || !target.matches) return;
-  if (target.matches('[data-table-filter]')) {
+  if (target.matches('[data-all-branches]')) return refreshAccess(target.form, target.checked);
+  if (target.name === 'branch_ids') return refreshAccess(target.form);
+  if (target.matches('[data-branch-picker]')) {
+    const query = new URLSearchParams(location.search);
+    query.set('branch', target.value);
+    location.assign(location.pathname + '?' + query.toString());
+  } else if (target.matches('[data-table-filter]')) {
     const box = target.closest('[data-table]');
     if (!box) return;
     const state = stateFor(box);
@@ -527,8 +584,22 @@ document.addEventListener('submit', async event => {
   const form = event.target;
   if (!form.dataset.api) return;
   event.preventDefault();
-  const data = Object.fromEntries(new FormData(form));
-  for (const box of form.querySelectorAll('[type=checkbox]')) data[box.name] = box.checked;
+  const fields = new FormData(form);
+  const data = Object.fromEntries(fields);
+  for (const box of form.querySelectorAll('[type=checkbox]')) {
+    if (box.name && box.name !== 'branch_ids') data[box.name] = box.checked;
+  }
+  if (form.dataset.api === '/api/admin/admins') {
+    data.branch_ids = fields.getAll('branch_ids');
+    if (!data.branch_ids.length) {
+      notice('Select at least one branch.', 'error');
+      return;
+    }
+    if (form.dataset.id && !data.password && !data.confirm_password) {
+      delete data.password;
+      delete data.confirm_password;
+    }
+  }
   if ('confirm_password' in data && data.password !== data.confirm_password) {
     notice('Passwords do not match. Check both fields and try again.', 'error');
     return;
@@ -548,6 +619,9 @@ document.addEventListener('submit', async event => {
         find('#setup-complete').hidden = false;
       }
       await finishSignIn(result.role);
+    } else if (form.dataset.api === '/api/admin/branches') {
+      flashNotice('Branch created. Add your team and devices here.', 'success');
+      location.assign('/admin/dashboard?branch=' + encodeURIComponent(result.id));
     } else if (result.secret_key) {
       form.closest('dialog').close();
       credentials(result);
@@ -697,13 +771,13 @@ document.addEventListener('click', async event => {
           statusEl.hidden = false;
         }
       };
-      img.src = '/api/admin/selfies/' + opt.photo;
+      img.src = branchUrl('/api/admin/selfies/' + opt.photo);
       dialog.showModal();
       return;
     }
     if (opt.qr) {
       const dialog = find('#sticker');
-      const qrUrl = '/api/admin/devices/' + opt.qr + '/qr.svg';
+      const qrUrl = branchUrl('/api/admin/devices/' + opt.qr + '/qr.svg');
       dialog.querySelector('img').src = qrUrl;
       dialog.querySelector('strong').textContent = opt.name + ' · ' + opt.ip;
       const download = dialog.querySelector('[data-qr-download]');
@@ -730,9 +804,14 @@ document.addEventListener('click', async event => {
       for (const input of form.elements) {
         if (input.name === 'device_code') input.disabled = !!row.id;
         if (input.name === 'pin') input.required = !row.id;
+        if (input.name === 'branch_ids') continue;
         if (!Object.hasOwn(row, input.name)) continue;
         if (input.type === 'checkbox') input.checked = row[input.name];
         else input.value = row[input.name] ?? '';
+      }
+      if (opt.open === 'admin-account') {
+        initAdminForm(form, row);
+        dialog.onclose = () => { form.reset(); resetSecretFields(form); };
       }
       dialog.showModal();
     }

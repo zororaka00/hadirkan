@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo, available_timezones
@@ -8,8 +9,11 @@ from robyn.templating import JinjaTemplate
 from config import settings
 from db import many, one
 from routers.api_admin import listing
+from security.auth import ADMIN_ROLES
 from security.dependencies import endpoint, redirect
+from services.admin_service import accounts
 from services.attendance_service import history, next_action
+from services.branch_service import branches
 from services.report_service import month_for, monthly
 
 router = SubRouter()
@@ -18,6 +22,8 @@ templates.env.policies["json.dumps_kwargs"] = {"default": str, "sort_keys": True
 render = templates.render_template
 PAGE_TITLES = {
     "dashboard": "Overview",
+    "branches": "Branch",
+    "admins": "Admin",
     "employees": "Employee",
     "devices": "Device",
     "reports": "Report",
@@ -29,7 +35,7 @@ PAGE_TITLES = {
 @endpoint(page=True)
 async def home(request, conn, user, data):
     if user:
-        return redirect("/admin/dashboard" if user["role"] == "ADMIN" else "/attendance")
+        return redirect("/admin/dashboard" if user["role"] in ADMIN_ROLES else "/attendance")
     return redirect("/login")
 
 
@@ -55,7 +61,7 @@ async def login(request, conn, user, data):
 @router.get("/admin/login")
 @endpoint(page=True)
 async def admin_login(request, conn, user, data):
-    if user and user["role"] == "ADMIN":
+    if user and user["role"] in ADMIN_ROLES:
         return redirect("/admin/dashboard")
     return render("auth/admin_login.html", title="Admin Login")
 
@@ -72,7 +78,6 @@ async def attendance(request, conn, user, data):
     )
 
 
-@endpoint("ADMIN", page=True)
 async def admin(request, conn, user, data):
     page = request.url.path.rsplit("/", 1)[1]
     org = user["organization_id"]
@@ -103,8 +108,17 @@ async def admin(request, conn, user, data):
         )
         if request.headers.get("hx-request") == "true":
             return render("admin/activity.html", **context)
-    if page == "settings":
+    context["branches"] = await branches(conn, user)
+    names = Counter(b["name"].lower() for b in context["branches"])
+    for branch in context["branches"]:
+        branch["label"] = branch["name"]
+        if names[branch["name"].lower()] > 1:
+            branch["label"] += " · " + branch["slug"]
+    if page == "admins":
+        context["accounts"] = await accounts(conn, user)
+    if page == "settings" or (page == "branches" and user["role"] == "SUPER_ADMIN"):
         context["zones"] = sorted(available_timezones())
+    if page == "settings":
         context["org"] = await one(
             conn,
             """SELECT telegram_bot_token_enc IS NOT NULL AS configured,
@@ -117,5 +131,6 @@ async def admin(request, conn, user, data):
     return render("admin/" + page + ".html", **context)
 
 
-for page in ("employees", "settings", "devices", "reports", "dashboard"):
-    router.get("/admin/" + page)(admin)
+for page in PAGE_TITLES:
+    required_role = "SUPER_ADMIN" if page == "admins" else "ADMIN"
+    router.get("/admin/" + page)(endpoint(required_role, page=True)(admin))

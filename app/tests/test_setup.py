@@ -36,11 +36,11 @@ def test_before_and_after_setup(empty_portal):
     assert form.text.count("data-toggle-secret") >= 2
     assert 'name="setup_token"' not in form.text
     res = client.post(POST, json_data=OWNER, headers={"Origin": ORIGIN})
-    assert res.status_code == 201 and res.json() == {"role": "ADMIN"}
+    assert res.status_code == 201 and res.json() == {"role": "SUPER_ADMIN"}
     cookie = res.headers.get("set-cookie")
     assert cookie.startswith("__Host-hadirkan=") and "Secure" in cookie
     headers = {"Cookie": cookie.split(";")[0]}
-    assert client.get("/api/auth/session", headers=headers).json() == {"role": "ADMIN"}
+    assert client.get("/api/auth/session", headers=headers).json() == {"role": "SUPER_ADMIN"}
     page = client.get("/admin/dashboard", headers=headers)
     assert page.status_code == 200 and OWNER["name"] in page.text
     assert client.get("/admin/login", headers=headers).headers.get("location") == "/admin/dashboard"
@@ -52,7 +52,7 @@ def test_before_and_after_setup(empty_portal):
     row = conn.execute("""SELECT name,slug,timezone FROM organizations""").fetchall()
     assert row == [(OWNER["name"], OWNER["slug"], OWNER["timezone"])]
     users = conn.execute("SELECT role,email,password_hash FROM users").fetchall()
-    assert len(users) == 1 and users[0][:2] == ("ADMIN", OWNER["email"])
+    assert len(users) == 1 and users[0][:2] == ("SUPER_ADMIN", OWNER["email"])
     assert PasswordHasher().verify(users[0][2], OWNER["password"])
     conn.execute("UPDATE users SET is_active=false")
     assert client.post(POST, json_data=other).status_code == 404
@@ -136,5 +136,35 @@ def test_only_one_simultaneous_owner(empty_portal):
         )
 
     assert sorted(client._loop.run_until_complete(race())) == [201, 404]
-    assert conn.execute("SELECT count(*) FROM users WHERE role='ADMIN'").fetchone()[0] == 1
+    assert conn.execute("SELECT count(*) FROM users WHERE role='SUPER_ADMIN'").fetchone()[0] == 1
     assert conn.execute("SELECT count(*) FROM organizations").fetchone()[0] == 1
+
+
+def test_simultaneous_branch_creation_from_setup_session(empty_portal):
+    client, conn = empty_portal
+    owner = client.post(POST, json_data=OWNER)
+    headers = {
+        "Origin": ORIGIN,
+        "Content-Type": "application/json",
+        "Cookie": owner.headers.get("set-cookie").split(";")[0],
+    }
+    url = "/api/admin/branches"
+    route, _ = client._http_routes["POST"].match(url)
+
+    async def register():
+        request = client._build_request(
+            "POST",
+            url,
+            body=json.dumps({"name": "New", "slug": "new", "timezone": "Asia/Jayapura"}),
+            headers=headers,
+        )
+        return (await route.handler(request)).status_code
+
+    async def race():
+        return await asyncio.gather(register(), register())
+
+    assert sorted(client._loop.run_until_complete(race())) == [201, 409]
+    assert conn.execute("SELECT count(*) FROM organizations").fetchone()[0] == 2
+    assert conn.execute("SELECT count(*) FROM users").fetchone()[0] == 1
+    assert conn.execute("SELECT count(*) FROM admin_branches").fetchone()[0] == 1
+    assert [row["slug"] for row in client.get(url, headers=headers).json()] == ["market-01", "new"]

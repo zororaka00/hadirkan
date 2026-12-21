@@ -1,7 +1,7 @@
 {% extends 'admin/layout.html' %}
 {% from '_macros.html' import dialog_close %}
 {% block content %}
-<section hx-get="/admin/dashboard" hx-trigger="every 30s" hx-swap="innerHTML">
+<section hx-get="/admin/dashboard?branch={{ user.organization_id }}" hx-trigger="every 30s" hx-swap="innerHTML">
 {% include 'admin/activity.html' %}
 </section>
 <dialog id="preview" class="dialog-preview">

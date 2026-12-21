@@ -3,7 +3,7 @@
 {% for label,value in [('Clock In',metrics.arrivals),('Clock Out',metrics.departures),('Late',metrics.late)] %}
 <div class="metric"><span>{{ label }}</span><strong>{{ value }}</strong></div>
 {% endfor %}</div>
-<section class="panel mb-5"><div class="head-inline"><h3>Counter Status</h3><a href="/admin/devices">Manage Device</a></div>
+<section class="panel mb-5"><div class="head-inline"><h3>Counter Status</h3><a href="/admin/devices?branch={{ user.organization_id }}">Manage Device</a></div>
 {% for d in devices %}<div class="line status-row"><div class="status-info"><strong>{{ d.name }}</strong><small class="block">{{ d.local_ip or 'No address yet' }}</small></div><span class="pill {{ 'ok' if d.online else '' }}">{{ 'Online' if d.online else ('Offline' if d.is_active else 'Inactive') }}</span></div>
 {% else %}<p class="sub">Add a device to check connection status.</p>{% endfor %}
 </section>

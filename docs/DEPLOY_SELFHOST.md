@@ -28,18 +28,38 @@ Allow HTTPS from the counter to the server and keep the counter's HTTP service p
 
 Open your HTTPS origin. While no administrator exists, the site redirects to `/setup`.
 
-1. Enter a workspace name and a slug of 1 to 100 lowercase letters, digits or hyphens. Employees use the slug to sign in.
+1. Enter the main branch name and a unique branch code of 1 to 100 lowercase letters, digits or hyphens. This code is the workspace slug used by employees.
 2. Select the IANA time zone for attendance and reports. The default is `Asia/Jakarta`.
 3. Enter the owner's email address and the same password twice. Use 12 to 256 characters. Enter the setup token if prompted.
 4. Select **Create workspace**. The site signs you into the dashboard. A second submission cannot create another owner. You can remove the setup token from `app/.env` after setup and recreate the app container. This does not reopen setup.
 
-Return to `/admin/login` with your email and password. Employees use `/login` with their workspace slug, phone number and PIN. Keep Secure cookies enabled. If your browser rejects the cookie after registration, the account already exists. Correct the HTTPS origin and sign in as the administrator.
+Return to `/admin/login` with your email and password. Employees use `/login` with their branch code, phone number and PIN. Keep Secure cookies enabled. If your browser rejects the cookie after registration, the account already exists. Correct the HTTPS origin and sign in as the administrator.
+
+## Upgrade for multiple branches
+
+Back up PostgreSQL, the environment files and selfie storage. Update the source in the existing Compose project directory, keeping the same database volume and configuration. Pause traffic during the upgrade. Run these commands from the project root.
+
+```sh
+docker compose up -d --build
+docker compose exec app python scripts/migrate.py up
+docker compose exec app python scripts/migrate.py status
+```
+
+Check for both `0004_admin_branches APPLIED` and `0005_admin_roles APPLIED`. Sign in at `/admin/login` with the original owner account. Confirm **Super Admin** appears in the menu and the original workspace appears as **Main** in **Branch**. The workspace slug is now labeled **Branch Code**. Employee PINs and device configuration remain valid. There is no need to repeat setup.
+
+Migration 0005 treats each legacy administrator as an independent Super Admin. Each keeps their original workspace and additional branch grants. If you used custom SQL to add administrators before upgrading, review those accounts first. The migration cannot identify staff accounts you created outside the application. Integrations that check login or session responses must recognize `SUPER_ADMIN` as well as `ADMIN`.
+
+Use **Branch** → **Add Branch** for each additional workspace under this login. Choose the branch before registering devices or adding staff. Changing a branch code changes what employees enter at their next login. See [Manage multiple branches](../README.md#manage-multiple-branches).
+
+Use **Admin** → **Add Admin** to delegate existing branches. An admin account can cover one or more branches. See [Assign admin access](../README.md#assign-admin-access). To verify, sign in as a delegated admin in a separate browser session and check **Branch**. Only their assignments should be visible. The **Admin** menu and **Add Branch** button should be absent.
+
+Migration 0005 blocks rollback while any delegated account exists, including inactive accounts. Older releases would give them owner rights. Migration 0004 also blocks rollback while branch grants exist. For a full rollback, use matching application and database backups and account for any new attendance data first.
 
 ## CLI alternatives
 
 Use these only as alternatives to the wizard. The command line connects directly to the database and does not require a web setup token.
 
-- To create a workspace from a trusted terminal, run `docker compose exec app python scripts/seed.py --owner` and follow the prompts. An existing slug is left untouched.
+- To create an independent workspace with its own Super Admin from a trusted terminal, run `docker compose exec app python scripts/seed.py --owner` and follow the prompts. An existing slug is left untouched. Use **Admin** in the dashboard for staff who manage existing branches.
 - For a disposable demo only, use `make seed` or `docker compose exec app python scripts/seed.py`. Keep the one-time owner login, employee PIN and device key private. Never seed demo credentials in production.
 
 ## Private local folder

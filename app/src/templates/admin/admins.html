@@ -1,0 +1,81 @@
+{% extends 'admin/layout.html' %}
+{% from '_macros.html' import secret_toggle, dialog_close, table_pager %}
+{% block tools %}<button type="button" class="primary" data-open="admin-account">+ Add Admin</button>{% endblock %}
+{% block content %}
+<section class="panel">
+<h3>Account Access</h3>
+<p class="sub mb-5">You manage every branch as Super Admin. Other admins can only open the branches you assign.</p>
+<div class="table-box" data-table="admins" data-default-size="10">
+<div class="table-controls">
+<label class="table-search"><span class="sr-only">Search admin</span><input type="search" data-table-search placeholder="Search name or email"></label>
+<div class="table-filters">
+<select data-table-filter="branch" aria-label="Filter by branch">
+<option value="">All Branches</option>
+{% for b in branches %}<option value="{{ b.id }}">{{ b.label }}</option>{% endfor %}
+</select>
+<select data-table-filter="status" aria-label="Filter by status">
+<option value="">All Status</option><option>Active</option><option>Inactive</option>
+</select>
+<button type="button" class="quiet table-reset" data-table-reset hidden>Reset</button>
+</div>
+</div>
+<div class="scroll table-wrap"><table class="data-table">
+<thead><tr><th>Account</th><th>Role</th><th>Branch Access</th><th>Status</th><th>Action</th></tr></thead>
+<tbody>
+{% for account in accounts %}
+{% set own = account.id == user.id %}
+{% set status = 'Active' if account.is_active else 'Inactive' %}
+<tr data-row data-search="{{ account.name }} {{ account.email }}" data-branch="{{ account.branch_ids|join(',') }}" data-status="{{ status }}">
+<td data-label="Account" class="cell-primary cell-counter account-name"><span class="cell-title">{{ account.name }}</span><span class="cell-sub">{{ account.email }}</span></td>
+<td data-label="Role"><span class="{{ 'owner-role' if own else '' }}">{{ 'Super Admin' if own else 'Admin' }}</span></td>
+<td data-label="Branch Access"><div class="branch-tags">
+{% if own %}<span class="meta-chip ok">All branches</span>
+{% else %}{% for b in branches if b.id in account.branch_ids %}<span class="meta-chip">{{ b.label }}</span>{% endfor %}{% endif %}
+</div></td>
+<td data-label="Status"><span class="pill {{ 'ok' if account.is_active else '' }}">{{ status }}</span></td>
+<td data-label="Action" class="cell-actions">
+{% if own %}<span class="sub">Your account</span>
+{% else %}<button type="button" data-open="admin-account" data-record='{{ account|tojson }}' aria-label="Edit {{ account.name }}">Edit</button>{% endif %}
+</td></tr>
+{% endfor %}
+<tr data-empty-filtered hidden><td colspan="5" class="empty-cell">No matching admin found.</td></tr>
+</tbody></table></div>
+{{ table_pager() }}
+</div>
+</section>
+<dialog id="admin-account" data-title-add="Add Admin" data-title-edit="Edit Admin" aria-labelledby="admin-title">
+<div class="dialog-head"><h2 id="admin-title" data-dialog-title>Add Admin</h2>{{ dialog_close('Close admin dialog') }}</div>
+<form method="post" data-api="/api/admin/admins" autocomplete="off">
+<div class="pair">
+<label>Name<input name="name" maxlength="150" required></label>
+<label>Email<input name="email" type="email" maxlength="255" autocapitalize="none" required></label>
+</div>
+<div>
+<div class="pair">
+<label>Password<span class="secret-field"><input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required>{{ secret_toggle('Show password') }}</span></label>
+<label>Confirm Password<span class="secret-field"><input name="confirm_password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required>{{ secret_toggle('Show confirm password') }}</span></label>
+</div>
+<small data-password-hint>Use at least 12 characters.</small>
+</div>
+<fieldset class="access-field">
+<legend>Branch Access</legend>
+<div class="line access-tools">
+<label class="check"><input type="checkbox" data-all-branches> <span data-all-label>Select all</span></label>
+<span class="sub" data-branch-count aria-live="polite"></span>
+</div>
+{% if branches|length > 5 %}<input type="search" data-branch-search placeholder="Find a branch" aria-label="Find a branch">{% endif %}
+<div class="branch-checklist">
+{% for b in branches %}<label class="check">
+<input type="checkbox" name="branch_ids" value="{{ b.id }}"><span>{{ b.name }}</span><small>{{ b.slug }}</small>
+</label>{% endfor %}
+<p class="sub" data-branch-empty hidden>No matching branch found.</p>
+</div>
+<small>New branches need a separate assignment.</small>
+</fieldset>
+<div>
+<label class="check"><input type="checkbox" name="is_active" checked> Active account</label>
+<small data-edit-hint hidden>Saving changes signs this admin out. Clear the checkbox to block login.</small>
+</div>
+<div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save Admin</button></div>
+</form></dialog>
+{% endblock %}

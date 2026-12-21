@@ -21,12 +21,21 @@
 </button>
 {%- endmacro %}
 
+{% macro branch_fields(zones, timezone, name='', slug='') -%}
+<label>Branch Name<input name="name" value="{{ name }}" maxlength="150" placeholder="Main Street Cafe" required></label>
+<label>Branch Code<input name="slug" value="{{ slug }}" placeholder="maincafe" autocapitalize="none" spellcheck="false" pattern="[a-z0-9\-]{1,100}" maxlength="100" title="Use lowercase letters, digits or hyphens." required>
+<small>Employees use this unique code to sign in.</small></label>
+<label>Time Zone<select name="timezone" required>
+{% for zone in zones %}<option value="{{ zone }}"{% if zone == timezone %} selected{% endif %}>{{ zone }}</option>{% endfor %}
+</select></label>
+{%- endmacro %}
+
 {% macro table_pager() -%}
 <div class="table-pager" data-table-pager>
   <div class="pager-meta">
     <label class="pager-size">
-      <span>Row per page</span>
-      <select data-table-size aria-label="Row per page">
+      <span>Rows per page</span>
+      <select data-table-size aria-label="Rows per page">
         <option value="10" selected>10</option>
         <option value="25">25</option>
         <option value="50">50</option>

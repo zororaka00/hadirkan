@@ -19,6 +19,18 @@ After migrations, pages redirect to `/setup` if there is no administrator. The s
 
 Employees use `/login`. A redirect from `/attendance?t=012345` preserves the six-digit code through sign-in. Administrators use `/admin/login` and can return only to a known admin page. Both pages check the current session on the server before navigating. The [Secure, HttpOnly cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) always uses the `__Host-` prefix and path `/`. The script never reads the cookie.
 
+## Branch access
+
+Each row in `organizations` is one branch workspace. Setup and CLI provisioning create independent owners. Migration 0005 maps each previous owner to `SUPER_ADMIN`, retaining the main workspace and additional grants. Only a Super Admin can create branches. Branch creation inserts the workspace and its grant in one SQL statement. A duplicate slug returns 409 without creating a grant.
+
+The `admin_workspace_access` view returns the same access set for the branch picker, default branch and explicit requests. A Super Admin has their home branch and additional `admin_branches` records. An `ADMIN` is linked to one owner through `users.managed_by`. Their effective access is the intersection of the owner's branches and their explicit grants. Even the default workspace requires a grant. Admins do not inherit branches created later.
+
+Account management at `/admin/admins` and its API require `SUPER_ADMIN`. The directory includes a read only owner row and the owner's assigned admins. Editing locks the target admin row, checks ownership, replaces the submitted branch set and advances the session version in the same transaction. The default branch stays selected if still assigned, otherwise the first supplied branch becomes the default. Access changes take effect on the next request. Previously issued S3 links remain valid until their configured expiry. The API never returns password hashes or accepts a role change.
+
+The optional `branch` query parameter selects a workspace UUID for admin pages and admin API calls. Omitting it selects the home branch. Each request checks the current role and grant before applying that workspace's ID, name, slug and time zone. An unknown or inaccessible branch returns 404. The selected branch travels with navigation, form requests, dashboard refreshes, QR images, selfies and report exports. Tabs share the signed login cookie and can use different branches.
+
+Employees remain bound to the branch identified by their login code (`slug`). A phone number can belong to separate employee accounts in different branches. Each branch has its own shifts, attendance, device secrets and Telegram configuration. Device codes and branch codes must each be unique across the installation.
+
 ## HTTP contract
 
 Send JSON with Content-Type application/json. All timestamps are server-derived. Preserve cookies between requests. Errors contain an English `error` string.
@@ -26,12 +38,17 @@ Send JSON with Content-Type application/json. All timestamps are server-derived.
 | Route | Method | Input or result |
 | --- | --- | --- |
 | /api/setup | POST | name, slug, timezone, email, password, confirm_password and setup_token when configured. Returns 201 and a session, or 404 once closed |
-| /api/auth/session | GET | Current role, or 401 if the session is missing or expired |
+| /api/auth/session | GET | Current role (`SUPER_ADMIN`, `ADMIN` or `EMPLOYEE`), or 401 if the session is missing or expired |
 | /api/auth/admin/login | POST | email, password |
 | /api/auth/employee/login | POST | slug, phone, pin as a six-digit string |
 | /api/auth/logout | POST | Invalidate sessions |
 | /api/attendance/submit | POST | token, selfie_base64. Returns 201 and the confirmed action |
 | /api/attendance/me | GET | Current month in workspace time |
+| /api/admin/branches | GET | Accessible branches with id, name, slug, timezone and is_home |
+| /api/admin/branches | POST | Super Admin only. name, slug, timezone. Returns 201 with id, name, slug and timezone. Use the id as `?branch=<uuid>` |
+| /api/admin/admins | GET | Super Admin only. Returns id, name, email, role, is_active and branch_ids for each account |
+| /api/admin/admins | POST | Super Admin only. name, email, password, confirm_password, branch_ids (a nonempty array of distinct workspace UUIDs) and optional is_active. Returns 201 with id |
+| /api/admin/admins/:id | PATCH | Super Admin only. Send the changed fields. Submit both password fields for resets. branch_ids replaces the full selection when provided. Set is_active to false to disable the account |
 | /api/admin/employees | GET, POST, PATCH, DELETE | name, phone, pin, shift_id, is_active |
 | /api/admin/shifts | GET, POST, PATCH, DELETE | name, start_time, end_time, late_tolerance_min |
 | /api/admin/devices | GET, POST, PATCH, DELETE | name, optional device_code at creation, local_ip, is_active |

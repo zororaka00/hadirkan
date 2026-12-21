@@ -132,12 +132,21 @@ aside .brand {padding-left:10px}
 .rail-top {display:flex;align-items:center;gap:10px}
 .menu-toggle,.nav-backdrop,.drawer-head {display:none}
 .nav-drawer {display:flex;flex-direction:column;flex:1;gap:24px}
+.branch-picker {min-width:0;color:#d5e8e1;font-size:.8rem}
+.branch-picker select {font-size:.9rem;font-weight:600;min-width:0;text-overflow:ellipsis;padding:10px 34px 10px 12px}
+.page-heading,.branch-name,.branch-code {min-width:0;overflow-wrap:anywhere}
+.page-heading .eyebrow span {text-transform:none;letter-spacing:normal}
+.branch-code {white-space:normal;max-width:220px}
+.branch-name .meta-chip {vertical-align:middle;margin-left:4px}
+.data-table td.cell-actions .button {padding:7px 11px;font-size:.84rem}
 nav {display:flex;flex-direction:column;gap:6px}
 nav a {display:flex;align-items:center;gap:12px;color:#d5e8e1;border-radius:12px;padding:12px 14px;font-size:.96rem;transition:background .15s}
 nav a svg,.drawer-logout svg {flex-shrink:0}
 nav a:hover {background:#2b5145}
 nav [aria-current] {background:var(--lime);color:var(--ink)}
-.drawer-logout {margin-top:auto;width:100%;justify-content:flex-start;gap:12px;padding:12px 14px;color:#d5e8e1}
+.account-summary {border-top:1px solid #346054;margin-top:auto;padding:14px 14px 0;overflow-wrap:anywhere;font-size:.9rem}
+.account-summary span {display:block;color:#bad6cb;font-size:.8rem}
+.drawer-logout {margin-top:-12px;width:100%;justify-content:flex-start;gap:12px;padding:12px 14px;color:#d5e8e1}
 .drawer-logout:hover {background:#2b5145;color:white}
 .icon-btn {padding:8px;width:38px;height:38px}
 .desk {width:100%;max-width:1250px;padding:clamp(22px,4vw,56px);margin:0 auto}
@@ -202,6 +211,23 @@ th.num,td.num {text-align:right;font-variant-numeric:tabular-nums}
 .data-table td.cell-actions button {padding:7px 11px;font-size:.84rem;margin-right:4px}
 .data-table td.cell-actions button:last-child {margin-right:0}
 .action-cell {display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+.account-name,.branch-tags {overflow-wrap:anywhere;white-space:normal}
+.account-name .cell-sub {font-family:inherit;font-size:.86rem}
+.owner-role {color:var(--green);font-weight:700}
+.branch-tags {display:flex;flex-wrap:wrap;gap:5px;max-width:360px}
+.branch-tags .meta-chip {min-width:0;max-width:100%}
+#admin-account {width:min(94vw,620px);max-height:92svh;overflow-y:auto}
+#admin-account form {gap:14px}
+#admin-account .dialog-foot {margin-top:0}
+#admin-account input[type=checkbox] {flex-shrink:0}
+.access-field {min-width:0}
+.access-field legend {font-size:.93rem;font-weight:700}
+.access-tools {padding:8px 0;flex-wrap:wrap}
+.branch-checklist {max-height:175px;overflow-y:auto;overscroll-behavior:contain;margin:6px 0}
+.branch-checklist label {padding:9px 10px;border-radius:9px;cursor:pointer;overflow-wrap:anywhere}
+.branch-checklist label:hover {background:#f4f7f3}
+.branch-checklist label:has(:checked) {background:#e8f6ec}
+.branch-checklist small {margin-left:auto;font-weight:450;text-align:right}
 .empty-cell {text-align:center;color:#5c716b;padding:24px 12px;font-weight:500!important}
 .table-pager {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding-top:12px;border-top:1px solid var(--line);margin-top:4px}
 .pager-meta {display:flex;flex-wrap:wrap;align-items:center;gap:14px}
@@ -254,6 +280,8 @@ nav a {padding:12px 14px}
 .data-table tr[data-row] td.cell-primary {font-size:1.04rem;font-weight:720;color:var(--ink);padding-bottom:10px;border-bottom:1px solid var(--line);text-align:left;justify-content:flex-start}
 .data-table tr[data-row] td.cell-primary::before {display:none}
 .data-table tr[data-row] td.cell-counter {display:block;max-width:none;min-width:0}
+.data-table tr[data-row] td.branch-code {max-width:none}
+.branch-tags {justify-content:flex-end}
 .data-table tr[data-row] td.cell-actions {padding-top:10px;border-top:1px solid var(--line);justify-content:flex-start;flex-wrap:wrap;gap:8px;text-align:left}
 .data-table tr[data-row] td.cell-actions::before {display:none}
 .data-table tr[data-row] td.cell-actions button {margin-right:0}
@@ -273,6 +301,8 @@ nav a {padding:12px 14px}
 .report-exports .button {width:100%}
 }
 @media(max-width:540px){
+#admin-account {padding:18px}
+#admin-account .pair {gap:10px}
 .report-summary {grid-template-columns:repeat(2,minmax(0,1fr))}
 .summary-item:last-child {grid-column:1 / -1}
 .table-filters select {flex:1 1 46%}

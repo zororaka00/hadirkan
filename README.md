@@ -17,6 +17,8 @@ Run one 30-pin ESP32 DevKit V1 at the counter. Staff use their phone browser on 
 - [Quick start (local trial)](#quick-start-local-trial)
 - [Production deployment](#production-deployment)
 - [First-time setup in the dashboard](#first-time-setup-in-the-dashboard)
+- [Manage multiple branches](#manage-multiple-branches)
+- [Assign admin access](#assign-admin-access)
 - [Configuration](#configuration)
 - [Security and privacy](#security-and-privacy)
 - [FAQ](#faq)
@@ -50,7 +52,7 @@ flowchart LR
 
 - Rotating six-digit presence code from an ESP32 on your LAN.
 - One-tap clock in and out with a timestamped selfie.
-- Employee PINs, shifts and per-organization time zones.
+- A Super Admin manages all their branches and can assign each admin one or more workspaces. Each branch has a separate time zone, staff roster and shift schedule.
 - Owner dashboard with monthly Excel and CSV reports.
 - Selfie storage in a local folder or a private S3-compatible bucket (Cloudflare R2, Backblaze B2, AWS S3, MinIO).
 - Optional Telegram notifications.
@@ -87,8 +89,8 @@ make migrate-up
 `make setup` combines the last two commands. Without Make, start Compose and run `docker compose exec app python scripts/migrate.py up`. The app does not run migrations on startup.
 
 1. Open <http://localhost:8080>. A new installation redirects to `/setup`. If you set a different `APP_PORT` in the root `.env`, use that port in both the browser and `PUBLIC_ORIGIN` in `app/.env`.
-2. Enter your workspace name, a lowercase slug, owner email and password twice (at least 12 characters). Choose your time zone. The default is `Asia/Jakarta`. Enter the setup token if configured.
-3. Select **Create workspace** to enter the dashboard. Setup closes once an administrator exists. Use `/admin/login` for administrators and `/login` for employees on later visits.
+2. Enter your main branch name, a unique branch code, owner email and password twice (at least 12 characters). Choose your time zone. The default is `Asia/Jakarta`. Enter the setup token if configured.
+3. Select **Create Workspace** to enter the dashboard as Super Admin. Setup closes once an administrator exists. Both admin roles use `/admin/login` and employees use `/login` on later visits.
 
 For optional demo data or command-line provisioning, see [CLI alternatives](docs/DEPLOY_SELFHOST.md#cli-alternatives).
 
@@ -129,10 +131,34 @@ To upgrade, pull the latest code, run `docker compose up -d --build`, then `make
 
 ## First-time setup in the dashboard
 
-1. **Settings:** choose your time zone and shifts. To use Telegram, create a bot with [BotFather](https://t.me/BotFather), save the bot token and chat ID and send a test.
-2. **Employees:** add staff, assign shifts and give each person a unique private PIN.
-3. **Devices:** add a counter and save the one-time key. Flash the board with [PlatformIO](firmware/README.md) or the [browser installer](docs/DEPLOY_SELFHOST.md#browser-installer), then configure it. When the correct LAN IP appears, use **Print QR Sticker**.
-4. **Reports:** choose a month and download Excel or CSV. Review incomplete shifts before using totals for payroll.
+1. Open **Setting** to choose the time zone and shifts. To use Telegram, create a bot with [BotFather](https://t.me/BotFather), save the bot token and chat ID and send a test.
+2. Open **Employee** to add staff, assign shifts and give each person the branch code and a private PIN.
+3. In **Device**, add a counter and save the one-time key. Flash the board with [PlatformIO](firmware/README.md) or the [browser installer](docs/DEPLOY_SELFHOST.md#browser-installer), then configure it. When the correct LAN IP appears, use **Print QR**.
+4. In **Report**, choose a month and download Excel or CSV. Review incomplete shifts before using totals for payroll.
+
+## Manage multiple branches
+
+One workspace represents one branch. Your original workspace is the main branch. After an [upgrade](docs/DEPLOY_SELFHOST.md#upgrade-for-multiple-branches), sign in with the same admin account. Existing employee codes and attendance history stay in place.
+
+1. As Super Admin, open **Branch** and choose **Add Branch**.
+2. Enter the name, a unique branch code and the local time zone. Choose **Create Branch**. The new workspace opens immediately.
+3. Set up that branch's shifts, employees, counters and optional Telegram alerts. New branches start empty. Employees sign in with their branch code, phone and PIN.
+4. Use **Switch Branch** to change branches on the current page, or open **Branch** to search, filter and edit. On a phone, open the menu in the upper left corner.
+
+Each tab can show a different branch. Check the name above the page title before saving. Excel and CSV downloads include the branch code in the filename and cover only the selected branch.
+
+## Assign admin access
+
+The workspace owner is the Super Admin for all their branches. Adding other admins is optional. Owners set up separately on the same server keep separate accounts and branches.
+
+1. Sign in as Super Admin. Open **Admin** → **Add Admin**.
+2. Enter the person's name, a unique email and a password of 12 to 256 characters. Confirm the password.
+3. Under **Branch Access**, tick one or more workspaces, then choose **Save Admin**. **Select all** covers the current list. When filtering, **Select results** affects only matching branches. Grant access to new branches separately.
+4. The new admin signs in at `/admin/login`. They can manage employees, shifts, devices, reports, selfies, branch settings and Telegram in their assigned workspaces. Only the Super Admin can add branches or manage admin accounts.
+
+Use **Edit** to change an assignment, update an email or reset a password. Leave both password fields blank to keep the current password. Clear **Active account** and save to block sign-in while retaining the assignments. Saving an edit signs the affected admin out of every session. The owner row is read only.
+
+**Example.** An admin assigned Jakarta and Bandung can switch between those two branches. A second admin assigned Surabaya sees only Surabaya. Both admins can share a branch when needed.
 
 ## Configuration
 

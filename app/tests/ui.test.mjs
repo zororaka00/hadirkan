@@ -79,6 +79,13 @@ function makeEl(tag, opts = {}) {
     setAttribute(k, v) { attrs.set(k, String(v)); },
     matches(sel) {
       if (sel === 'button') return el.tagName === 'BUTTON';
+      if (sel === 'label') return el.tagName === 'LABEL';
+      if (sel === '[type=checkbox]') return el.type === 'checkbox';
+      if (sel === '[data-all-branches]') return 'allBranches' in el.dataset;
+      if (sel === '[data-all-label]') return 'allLabel' in el.dataset;
+      if (sel === '[data-branch-search]') return 'branchSearch' in el.dataset;
+      if (sel === '[data-branch-empty]') return 'branchEmpty' in el.dataset;
+      if (sel === '[data-branch-count]') return 'branchCount' in el.dataset;
       if (sel === 'input') return el.tagName === 'INPUT';
       if (sel === 'dialog') return el.tagName === 'DIALOG';
       if (sel === 'dialog[open]') return el.tagName === 'DIALOG' && el.open;
@@ -88,6 +95,7 @@ function makeEl(tag, opts = {}) {
       if (sel === '.toast') return el.classList.contains('toast') || el.className.split(/\s+/).includes('toast');
       if (sel === '.secret-field') return el.classList.contains('secret-field');
       if (sel === '.shell') return el.classList.contains('shell');
+      if (sel === '[data-branch-picker]') return 'branchPicker' in el.dataset;
       if (sel === '.nav-backdrop') return el.classList.contains('nav-backdrop');
       if (sel === '[data-nav-toggle]') return 'navToggle' in el.dataset;
       if (sel === '[data-nav-close]') return 'navClose' in el.dataset;
@@ -470,4 +478,117 @@ test('copy field button writes secret to clipboard and triggers top-center succe
   assert.equal(copyBtn.textContent, 'Copied');
   assert.equal(host.hidden, false);
   assert.equal(host.children[0].className, 'toast toast-success');
+});
+
+test('switching branch keeps the report period and scopes writes to the rendered tab', async () => {
+  const root = makeEl('body');
+  const shell = makeEl('div', { classes: ['shell'], dataset: { branch: 'main' } });
+  const picker = makeEl('select', { dataset: { branchPicker: '' }, value: 'east' });
+  shell.append(picker);
+  root.append(shell);
+  const app = mountApp(root, '/admin/reports');
+  app.ctx.location.search = '?branch=main&month=2026-12';
+  const paths = [];
+  app.ctx.location.assign = url => paths.push(url);
+  await app.emit('change', { target: picker });
+  assert.deepEqual(paths, ['/admin/reports?branch=east&month=2026-12']);
+  assert.equal(app.ctx.branchUrl('/api/admin/selfies/one'), '/api/admin/selfies/one?branch=main');
+  assert.equal(app.ctx.branchUrl('/api/admin/devices/id/qr.svg'), '/api/admin/devices/id/qr.svg?branch=main');
+  await app.ctx.send('/api/admin/settings', 'PATCH');
+  await app.ctx.send('/api/admin/employees/one', 'DELETE');
+  await app.ctx.send('/api/auth/logout');
+  assert.deepEqual(app.requests, [
+    { url: '/api/admin/settings?branch=main', method: 'PATCH' },
+    { url: '/api/admin/employees/one?branch=main', method: 'DELETE' },
+    { url: '/api/auth/logout', method: 'POST' }
+  ]);
+});
+
+test('creating a branch opens its dashboard only after a successful response', async () => {
+  const root = makeEl('body');
+  root.append(makeEl('div', { classes: ['shell'], dataset: { branch: 'main' } }));
+  const form = makeEl('form', { dataset: { api: '/api/admin/branches' } });
+  const app = mountApp(root, '/admin/branches');
+  const paths = [];
+  app.ctx.location.assign = url => paths.push(url);
+  for (const ok of [false, true]) {
+    app.ctx.fetch = async (url, options) => {
+      assert.equal(url, '/api/admin/branches?branch=main');
+      assert.equal(options.method, 'POST');
+      return { ok, status: ok ? 201 : 409, json: async () => ok ? {id: 'east'} : {error: 'Code in use.'} };
+    };
+    await app.emit('submit', { target: form, preventDefault() {} });
+    assert.deepEqual(paths, ok ? ['/admin/dashboard?branch=east'] : []);
+  }
+  assert.equal(app.reloads, 0);
+});
+
+test('selecting filtered branches keeps earlier selections and supports clearing the filter', async () => {
+  const form = makeEl('form');
+  const toggle = makeEl('input', { dataset: { allBranches: '' }, type: 'checkbox' });
+  const search = makeEl('input', { dataset: { branchSearch: '' } });
+  const count = makeEl('span', { dataset: { branchCount: '' } });
+  const empty = makeEl('p', { dataset: { branchEmpty: '' } });
+  toggle.form = search.form = form;
+  form.append(toggle, search, count, empty, makeEl('span', { dataset: { allLabel: '' } }));
+  const boxes = ['Jakarta', 'East Bandung', 'East Surabaya'].map(textContent => {
+    const label = makeEl('label', { textContent });
+    const box = makeEl('input', { type: 'checkbox', name: 'branch_ids' });
+    box.form = form;
+    box.checked = false;
+    label.append(box);
+    form.append(label);
+    return box;
+  });
+  const app = mountApp(form, '/admin/admins');
+  boxes[0].checked = true;
+  await app.emit('change', {target: boxes[0]});
+  assert.equal(toggle.indeterminate, true);
+  search.value = 'east';
+  await app.emit('input', {target: search});
+  assert.equal(toggle.indeterminate, false);
+  assert.equal(boxes[0].parent.hidden, true);
+  toggle.checked = true;
+  await app.emit('change', {target: toggle});
+  assert.deepEqual(boxes.map(box => box.checked), [true,true,true]);
+  assert.equal(count.textContent, '3 of 3 selected');
+  toggle.checked = false;
+  await app.emit('change', {target: toggle});
+  assert.deepEqual(boxes.map(box => box.checked), [true,false,false]);
+  search.value = 'no match';
+  await app.emit('input', {target: search});
+  assert.equal(empty.hidden, false);
+  assert.equal(toggle.disabled, true);
+  search.value = '';
+  await app.emit('input', {target: search});
+  assert.equal(empty.hidden, true);
+  assert.equal(toggle.indeterminate, true);
+  assert.equal(boxes[0].parent.hidden, false);
+});
+
+test('editing an admin sends every selected branch and omits unchanged passwords', async () => {
+  const form = makeEl('form', {dataset:{api:'/api/admin/admins',id:'one'}});
+  const active = makeEl('input', {type:'checkbox',name:'is_active'});
+  active.checked = false;
+  form.append(active, makeEl('input', {type:'checkbox', name:'branch_ids'}));
+  const sent = [];
+  const app = mountApp(form, '/admin/admins', {fetch: async (url,opts) => {
+    sent.push([url,opts.method,JSON.parse(opts.body)]);
+    return {ok:true,json:async()=>({id:'one'})};
+  }});
+  const ids = [];
+  app.ctx.FormData = class {
+    *[Symbol.iterator]() {
+      yield ['password',''];
+      yield ['confirm_password',''];
+      for (const id of ids) yield ['branch_ids',id];
+    }
+    getAll(name) { assert.equal(name,'branch_ids'); return ids; }
+  };
+  await app.emit('submit', {target:form,preventDefault(){}});
+  assert.equal(sent.length, 0);
+  ids.push('east','west');
+  await app.emit('submit', {target:form,preventDefault(){}});
+  assert.deepEqual(sent, [['/api/admin/admins/one','PATCH',{branch_ids:ids,is_active:false}]]);
+  assert.equal(app.reloads,1);
 });

@@ -32,3 +32,40 @@ def test_round_trip(capsys):
         migrate(conn, "up")
         migrate(conn, "up")
         assert conn.execute("SELECT count(*) FROM users").fetchone()[0] == 0
+
+
+def test_upgrade_keeps_existing_workspaces_separate(empty_portal):
+    client, conn = empty_portal
+    assert seed(conn, "sample-password", "000001", "a" * 32)
+    assert seed(conn, "other-password", None, None, slug="other", email="other@example.test")
+    migrate(conn, "down", 2)
+    assert conn.execute("SELECT to_regclass('admin_branches')").fetchone()[0] is None
+    assert conn.execute("SELECT count(*) FROM users WHERE role='ADMIN'").fetchone()[0] == 2
+    login = client.post(
+        "/api/auth/admin/login",
+        json_data={"email": "admin@example.test", "password": "sample-password"},
+    )
+    headers = {"Cookie": login.headers.get("set-cookie").split(";")[0]}
+    before = conn.execute("SELECT id,organization_id FROM users ORDER BY id").fetchall()
+    migrate(conn, "up")
+    assert conn.execute("SELECT count(*) FROM users WHERE role='SUPER_ADMIN'").fetchone()[0] == 2
+    assert conn.execute("SELECT id,organization_id FROM users ORDER BY id").fetchall() == before
+    assert conn.execute("SELECT count(*) FROM admin_branches").fetchone()[0] == 0
+    (branch,) = client.get("/api/admin/branches", headers=headers).json()
+    assert branch["is_home"] and branch["slug"] == "main-street"
+    assert client.get("/api/admin/devices", headers=headers).json()[0]["device_code"] == "DEMO-01"
+    assert client.get("/api/admin/employees", headers=headers).json()[0]["phone"] == "5550100"
+    created = client.post(
+        "/api/admin/branches",
+        json_data={"name": "Central", "slug": "central", "timezone": "UTC"},
+        headers=headers,
+    )
+    assert created.status_code == 201
+    with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove branch access"):
+        migrate(conn, "down", 2)
+    assert len(client.get("/api/admin/branches", headers=headers).json()) == 2
+    migrate(conn, "down", 1)
+    assert conn.execute("SELECT count(*) FROM admin_branches").fetchone()[0] == 1
+    migrate(conn, "up")
+    assert len(client.get("/api/admin/branches", headers=headers).json()) == 2
+    assert client.get("/api/auth/session", headers=headers).json() == {"role": "SUPER_ADMIN"}

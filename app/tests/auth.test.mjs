@@ -10,7 +10,7 @@ function page(pathname, role, next = '', session = role) {
   const listeners = {};
   const form = {
     dataset: {api: pathname === '/setup' ? '/api/setup' :
-      '/api/auth/' + role.toLowerCase() + '/login'},
+      '/api/auth/' + (pathname === '/admin/login' ? 'admin' : 'employee') + '/login'},
     querySelectorAll: () => [],
     reset: () => { trace.cleared = true; }
   };
@@ -57,11 +57,19 @@ test('missing or stale cookies display a notice without navigating', async () =>
 });
 
 test('each sign-in page accepts only its own destinations, including a leading zero in a QR code', async () => {
+  const branch = '/admin/branches?branch=981bcbef-aae9-48ee-851c-486207948e57';
   for (const [path,role,next,target] of [
     ['/login','EMPLOYEE','/attendance?t=012345','/attendance?t=012345'],
     ['/login','EMPLOYEE','/attendance?t=1234567','/attendance'],
     ['/login','EMPLOYEE','/admin/settings','/attendance'],
     ['/admin/login','ADMIN','/admin/devices','/admin/devices'],
+    ['/admin/login','SUPER_ADMIN','/admin/admins','/admin/admins'],
+    ['/admin/login','ADMIN','/admin/admins','/admin/dashboard'],
+    ['/setup','SUPER_ADMIN','','/admin/dashboard'],
+    ['/admin/login','SUPER_ADMIN',branch,branch],
+    ['/admin/login','ADMIN',branch,branch],
+    ['/admin/login','ADMIN',branch + '&next=//other.test','/admin/dashboard'],
+    ['/login','EMPLOYEE',branch,'/attendance'],
     ['/admin/login','ADMIN','/attendance?t=123456','/admin/dashboard'],
     ['/admin/login','ADMIN','//other.test/admin/dashboard','/admin/dashboard'],
     ['/admin/login','ADMIN','/admin/login','/admin/dashboard'],

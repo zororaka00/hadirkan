@@ -4,10 +4,11 @@
 <section class="panel">
 <div class="report-toolbar">
 <form class="report-period">
+<input type="hidden" name="branch" value="{{ user.organization_id }}">
 <label class="report-month"><span>Payroll Month</span><input type="month" name="month" required value="{{ month }}"></label>
 <button class="primary">Apply</button>
 </form>
-<div class="report-exports">{% for fmt in ['xlsx','csv'] %}<a class="button" href="/api/admin/reports/monthly?month={{ month }}&amp;format={{ fmt }}">Export {{ fmt.upper() }}</a>{% endfor %}</div>
+<div class="report-exports">{% for fmt in ['xlsx','csv'] %}<a class="button" href="/api/admin/reports/monthly?branch={{ user.organization_id }}&amp;month={{ month }}&amp;format={{ fmt }}">Export {{ fmt.upper() }}</a>{% endfor %}</div>
 </div>
 {% if rows %}
 {% set present_count = rows|selectattr('attendance_days', 'gt', 0)|list|length %}
@@ -48,7 +49,7 @@
 <td data-label="Late (min)" class="num">{{ r.late_minutes }}</td>
 <td data-label="Work Hour" class="num">{{ '%.2f'|format(r.worked_hours) }}</td>
 </tr>
-{% else %}<tr data-empty-initial><td colspan="6" class="empty-cell">No employee in this workspace.</td></tr>{% endfor %}
+{% else %}<tr data-empty-initial><td colspan="6" class="empty-cell">No employee in this branch.</td></tr>{% endfor %}
 <tr data-empty-filtered hidden><td colspan="6" class="empty-cell">No matching record found.</td></tr>
 </tbody></table></div>
 {{ table_pager() }}

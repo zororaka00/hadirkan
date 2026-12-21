@@ -13,6 +13,7 @@ hasher = PasswordHasher()
 dummy = hasher.hash("invalid-account")
 limit = asyncio.Semaphore(4)
 COOKIE = "__Host-hadirkan"
+ADMIN_ROLES = {"ADMIN", "SUPER_ADMIN"}
 
 
 def session_cookie(user=None):
@@ -21,7 +22,7 @@ def session_cookie(user=None):
     if user:
         cfg = settings()
         age = (
-            cfg.admin_session_days if user["role"] == "ADMIN" else cfg.employee_session_days
+            cfg.admin_session_days if user["role"] in ADMIN_ROLES else cfg.employee_session_days
         ) * 86400
         now = datetime.now(UTC)
         token = jwt.encode(
@@ -62,7 +63,7 @@ async def login(conn, data, admin):
         if admin:
             user = await one(
                 conn,
-                """SELECT * FROM users WHERE role='ADMIN'
+                """SELECT * FROM users WHERE role IN ('ADMIN','SUPER_ADMIN')
                 AND lower(email)=lower(%s) AND is_active FOR UPDATE""",
                 (data["email"],),
             )

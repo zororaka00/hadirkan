@@ -11,7 +11,8 @@ from robyn import Response
 
 import db
 from config import settings
-from security.auth import current
+from security.auth import ADMIN_ROLES, current
+from services.branch_service import branches
 from services.setup_service import MigrationRequired, needs_setup
 
 log = logging.getLogger(__name__)
@@ -51,6 +52,32 @@ def uid(value):
     return UUID(str(value))
 
 
+def requested_branch(request):
+    values = request.query_params.get_all("branch")
+    if not values:
+        return None
+    if len(values) != 1:
+        raise Problem(400, "Choose one branch.")
+    return uid(values[0])
+
+
+async def admin_context(request, conn, user):
+    # Scope this request only. Switching tabs must never retarget an open form.
+    home = user["organization_id"]
+    user["home_id"] = home
+    branch_id = requested_branch(request) or home
+    allowed = await branches(conn, user, branch_id)
+    if not allowed:
+        raise Problem(404, "Branch not found.")
+    branch = allowed[0]
+    user.update(
+        organization_id=branch["id"],
+        shop=branch["name"],
+        slug=branch["slug"],
+        timezone=branch["timezone"],
+    )
+
+
 def read_body(request):
     if request.method == "GET":
         return {}
@@ -73,16 +100,18 @@ def read_body(request):
 
 async def page_redirect(request, conn, user, role):
     path = request.url.path
-    if not user or user["role"] != "ADMIN":
+    if not user or user["role"] not in ADMIN_ROLES:
         if await needs_setup(conn):
             return None if path == "/setup" else redirect("/setup")
     if path == "/setup":
         return redirect("/")
-    if role and (not user or user["role"] != role):
+    if role and (not user or (user["role"] in ADMIN_ROLES) != (role in ADMIN_ROLES)):
         token = request.query_params.get("t", "")
         if path == "/attendance" and re.fullmatch("[0-9]{6}", token):
             path += "?t=" + token
-        login = "/admin/login" if role == "ADMIN" else "/login"
+        if role in ADMIN_ROLES and (branch_id := requested_branch(request)):
+            path += "?branch=" + str(branch_id)
+        login = "/admin/login" if role in ADMIN_ROLES else "/login"
         return redirect(login + "?next=" + quote(path, safe=""))
     return None
 
@@ -98,8 +127,14 @@ def endpoint(role=None, page=False):
                     if result is None:
                         if role and not user:
                             raise Problem(401, "Please sign in again.")
-                        if role and user["role"] != role:
+                        if (
+                            role
+                            and user["role"] != role
+                            and not (role == "ADMIN" and user["role"] == "SUPER_ADMIN")
+                        ):
                             raise Problem(403, "Access denied.")
+                        if role in ADMIN_ROLES:
+                            await admin_context(request, conn, user)
                         result = await handler(request, conn, user, data)
             except (
                 MigrationRequired,

@@ -1,0 +1,50 @@
+{% extends 'admin/layout.html' %}
+{% from '_macros.html' import branch_fields, dialog_close, table_pager %}
+{% block tools %}{% if is_owner %}<button type="button" class="primary" data-open="branch">+ Add Branch</button>{% endif %}{% endblock %}
+{% block content %}
+<section class="panel">
+<h3>Branch Directory</h3>
+<p class="sub mb-5">{% if is_owner %}Each branch has its own workspace. Assign branch access in <a href="/admin/admins{{ branch_query }}">Admin</a>.{% else %}Only branches assigned to you appear here. Contact your Super Admin to change access.{% endif %}</p>
+<div class="table-box" data-table="branches" data-default-size="10">
+<div class="table-controls">
+<label class="table-search"><span class="sr-only">Search branch</span><input type="search" data-table-search placeholder="Search name or branch code"></label>
+<div class="table-filters">
+<select data-table-filter="zone" aria-label="Filter by time zone">
+<option value="">All Time Zones</option>
+{% for zone in branches|map(attribute='timezone')|unique|sort %}<option value="{{ zone }}">{{ zone }}</option>{% endfor %}
+</select>
+<button type="button" class="quiet table-reset" data-table-reset hidden>Reset</button>
+</div>
+</div>
+<div class="scroll table-wrap"><table class="data-table">
+<thead><tr><th>Branch</th><th>Branch Code</th><th>Time Zone</th><th>Action</th></tr></thead>
+<tbody>
+{% for branch in branches %}
+<tr data-row data-search="{{ (branch.name ~ ' ' ~ branch.slug)|lower }}" data-zone="{{ branch.timezone }}">
+<td data-label="Branch" class="cell-primary cell-counter branch-name">{{ branch.name }}{% if branch.is_home %} <span class="meta-chip">{{ 'Main' if is_owner else 'Default' }}</span>{% endif %}</td>
+<td data-label="Branch Code" class="branch-code">{{ branch.slug }}</td>
+<td data-label="Time Zone">{{ branch.timezone }}</td>
+<td data-label="Action" class="cell-actions"><div class="action-cell">
+{% if branch.id == user.organization_id %}
+<span class="pill ok">Current</span>
+{% else %}
+<a class="button primary" href="/admin/dashboard?branch={{ branch.id }}" aria-label="Open {{ branch.name }}">Open</a>
+{% endif %}
+<a class="button" href="/admin/settings?branch={{ branch.id }}" aria-label="Edit {{ branch.name }}">Edit</a>
+</div></td>
+</tr>
+{% endfor %}
+<tr data-empty-filtered hidden><td colspan="4" class="empty-cell">No matching branch found.</td></tr>
+</tbody></table></div>
+{{ table_pager() }}
+</div>
+</section>
+{% if is_owner %}<dialog id="branch" aria-labelledby="branch-title">
+<div class="dialog-head"><h2 id="branch-title">Add Branch</h2>{{ dialog_close('Close branch dialog') }}</div>
+<p class="sub">The new branch will open with an empty workspace.</p>
+<form method="post" data-api="/api/admin/branches">
+{{ branch_fields(zones, user.timezone) }}
+<div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Create Branch</button></div>
+</form>
+</dialog>{% endif %}
+{% endblock %}
