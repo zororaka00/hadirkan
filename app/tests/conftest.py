@@ -93,7 +93,7 @@ def delegated(portal):
     ).json()["id"]
     details = {
         **MANAGER,
-        "name": "Store Manager",
+        "name": "Branch Manager",
         "confirm_password": MANAGER["password"],
         "branch_ids": [east, west],
     }

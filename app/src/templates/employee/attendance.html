@@ -2,43 +2,48 @@
 {% block head %}
 <script defer src="{{ asset('js/camera.js') }}"></script>{% endblock %}
 {% block body %}
-<main class="phone" id="attendance" data-shop="{{ user.shop }}" data-timezone="{{ user.timezone }}">
-    <header class="att-head">{{ logo('/attendance', 'light') }}<button type="button" class="att-logout" data-logout>Sign Out</button>
+<main class="phone" id="attendance" data-branch-name="{{ user.branch_name }}" data-timezone="{{ user.timezone }}"
+    data-now="{{ now }}" data-session-expires="{{ user.session_expires_at.isoformat() }}"
+    data-expires="{{ expires }}" data-scan="{{ scan }}" data-token="{{ token }}">
+    <header class="att-head">{{ logo('#attendance', 'light') }}<button type="button" class="att-logout" data-logout>Sign Out</button>
     </header>
     <section class="att-hero">
         <div class="att-hero-top">
-            <p class="eyebrow">{{ user.shop }}</p>
-            <span class="pill {{ 'ok' if action=='CHECK_IN' else '' }}">{{ 'Next: Clock In' if action=='CHECK_IN' else 'Next: Clock Out' }}</span>
+            <p class="eyebrow">{{ user.branch_name }}</p>
+            <span id="next" class="pill {{ 'ok' if action=='CHECK_IN' else '' }}">{{ 'Next: Clock In' if action=='CHECK_IN' else 'Next: Clock Out' }}</span>
         </div>
         <h2>Hello, {{ user.name }}</h2>
+        <p class="session-info">Session ends in <strong id="session-time" role="timer"></strong> · {{ employee_session_minutes }} minutes from sign-in</p>
+    </section>
+    <section id="shift" class="shift" hidden data-check-in="{{ check_in or '' }}"
+        data-scheduled="{{ shift.scheduled or '' }}" data-deadline="{{ shift.deadline or '' }}">
+        <div class="shift-top">
+            <div><p class="eyebrow" id="shift-label"></p><strong id="shift-time" role="timer"></strong></div>
+            <svg viewBox="0 0 32 32" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="16" cy="16" r="13"/><path d="M16 8v8l5 3"/></svg>
+        </div>
+        <p id="shift-target"></p>
+        <p id="shift-limit"></p>
+        <p id="shift-note"></p>
     </section>
     <section class="panel" id="rescan" hidden>
-        <h3>Ready for your shift?</h3>
-        <p class="my-3" id="scan-text">Scan the QR sticker on the counter device to start attendance.</p>
-        <p class="sub">Use the shop WiFi. You can also open your saved counter shortcut.</p>
-        <details class="manual-details mt-5">
-            <summary>Enter Counter Code Manually</summary>
-            <form method="post" id="manual" class="manual-form">
-                <label class="manual-input"><span>Current Code</span><input name="token" inputmode="numeric" maxlength="16" placeholder="000000" autocomplete="one-time-code" required></label>
-                <button class="primary">Continue</button>
-            </form>
-        </details>
+        <h3>Scan at the counter</h3>
+        <p class="my-3" id="scan-text" role="status">Connect to your workplace Wi-Fi and scan the counter QR again.</p>
     </section>
     <section id="capture" class="panel" hidden>
         <div class="preview"><video autoplay muted playsinline></video><span>Live Camera</span></div>
         <p class="sub my-3" id="hint" role="status">Starting camera…</p>
+        <p id="scan-expiry" class="eyebrow"></p>
         <div class="capture-actions">
             <button class="primary w-full py-4" id="snap" disabled>
                 {{ 'Clock In Now' if action=='CHECK_IN' else 'Clock Out Now' }}
             </button>
             <button type="button" class="w-full" id="retry" hidden>Try Camera Again</button>
-            <button type="button" class="quiet w-full" id="manual-switch">Enter Code Manually</button>
         </div>
     </section>
     <section id="success" class="panel success" role="status" hidden>
         <h2></h2>
         <p></p>
-        <button type="button" class="primary mt-4" data-refresh>Done</button>
+        <button type="button" class="primary mt-4" id="done">Done</button>
     </section>
     <section class="panel mt-5">
         <h3>Recent Activity</h3>
@@ -46,4 +51,14 @@
                     r.recorded_at.strftime('%b %d · %H:%M') }}</time></li>
             {% else %}<li class="empty sub">No activity yet this month.</li>{% endfor %}</ul>
     </section>
-</main>{% endblock %}
+</main>
+<main class="phone" id="session-ended" hidden>
+    <header class="att-head">{{ logo() }}</header>
+    <section class="panel mt-5" role="status">
+        <p class="eyebrow">Employee attendance</p>
+        <h2>Session ended</h2>
+        <p class="my-3">Connect to your workplace Wi-Fi, scan the counter QR again and sign in with your phone number and PIN.</p>
+        <p class="sub">Signing out does not clock you out. Check Recent Activity before recording your next entry.</p>
+    </section>
+</main>
+{% endblock %}

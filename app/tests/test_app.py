@@ -1,6 +1,7 @@
 """Exercise real routes against disposable tenant data in a separate schema."""
 
 import base64
+import secrets
 import time
 from datetime import datetime
 from datetime import time as wall
@@ -10,6 +11,7 @@ import httpx
 import pytest
 from PIL import Image
 
+from security.scans import scan_signature
 from security.totp import heartbeat_signature, token_for_window
 from services.attendance_service import lateness
 from services.report_service import export
@@ -20,9 +22,57 @@ ADMIN = {"email": "admin@example.test", "password": "demo-password"}
 API = "/api/admin/"
 
 
-def login(client, data):
-    kind = "admin" if "email" in data else "employee"
-    response = client.post(f"/api/auth/{kind}/login", json_data=data)
+DEMO = {"device_code": "DEMO-01", "secret_key": DEVICE_KEY}
+
+
+def scan_params(device=DEMO, window=None):
+    if window is None:
+        window = int(time.time()) // 30
+    nonce = secrets.token_hex(16)
+    code = device["device_code"]
+    signature = scan_signature(device["secret_key"], code, window, nonce)
+    return {"d": code, "n": nonce, "w": str(window), "s": signature}
+
+
+class CounterSession(dict):
+    """Exercise the same scan, cookie and navigation sequence as a phone."""
+
+    def __init__(self, client, device=DEMO, session=None):
+        params = scan_params(device)
+        result = client.get("/scan", query_params=params, headers=session or {})
+        assert result.status_code == 302, result.text
+        cookie = result.headers.get("set-cookie")
+        assert "HttpOnly" in cookie and "Secure" in cookie and "SameSite=Lax" in cookie
+        super().__init__(Cookie=cookie.split(";")[0])
+        self.client = client
+        self.scan = params["n"]
+        self.token = token_for_window(device["secret_key"], int(params["w"]))
+        if session:
+            self["Cookie"] += "; " + session["Cookie"].split("; ")[-1]
+        self.destination = result.headers.get("location")
+
+    def page(self, path):
+        return self.client.get(path, headers=self, query_params={"scan": self.scan})
+
+    def authenticate(self, data):
+        return self.client.post(
+            "/api/auth/employee/login", headers=self, json_data={**data, "scan": self.scan}
+        )
+
+    def open(self):
+        self.attendance = self.page("/attendance")
+        assert self.attendance.status_code == 200, self.attendance.text
+        return self
+
+
+def login(client, data, device=DEMO):
+    if "email" not in data:
+        staff = CounterSession(client, device)
+        response = staff.authenticate(data)
+        assert response.status_code == 200, response.text
+        staff["Cookie"] += "; " + response.headers.get("set-cookie").split(";")[0]
+        return staff.open()
+    response = client.post("/api/auth/admin/login", json_data=data)
     assert response.status_code == 200, response.text
     cookie = response.headers.get("set-cookie")
     assert "HttpOnly" in cookie and "Secure" in cookie and "SameSite=Lax" in cookie
@@ -32,10 +82,10 @@ def login(client, data):
 def test_pages_and_roles(portal):
     c, _ = portal
     assert c.get("/api/attendance/me").status_code == 401
-    assert "123456" in c.get("/attendance", query_params={"t": "123456"}).headers.get("location")
+    assert c.get("/attendance", query_params={"t": "123456"}).status_code == 403
     employee = login(c, EMP)
     assert c.get(API + "devices", headers=employee).status_code == 403
-    assert "Clock In Now" in c.get("/attendance", headers=employee).text
+    assert "Clock In Now" in employee.attendance.text
     admin = login(c, ADMIN)
     for page in ("employees", "settings", "dashboard", "devices", "reports", "branches"):
         response = c.get("/admin/" + page, headers=admin)
@@ -49,8 +99,12 @@ def test_pages_and_roles(portal):
 
 def test_separate_login_pages(portal):
     client, _ = portal
-    assert client.get("/").headers.get("location") == "/login"
-    employee_form = client.get("/login").text
+    assert "Scan at the counter" in client.get("/").text
+    ticket = CounterSession(client)
+    assert ticket.destination == "/login?scan=" + ticket.scan
+    employee_form = ticket.page("/login").text
+    assert "Main Street Branch" in employee_form and "main-street" in employee_form
+    assert 'name="slug"' not in employee_form
     admin_form = client.get("/admin/login").text
     assert (
         "/api/auth/employee/login" in employee_form and "/api/auth/admin/login" not in employee_form
@@ -62,18 +116,15 @@ def test_separate_login_pages(portal):
         client.get("/admin/reports").headers.get("location")
         == "/admin/login?next=%2Fadmin%2Freports"
     )
-    attendance = client.get("/attendance", query_params={"t": "012345"})
-    assert attendance.headers.get("location") == "/login?next=%2Fattendance%3Ft%3D012345"
-    assert (
-        client.get("/attendance", query_params={"t": "bad"}).headers.get("location")
-        == "/login?next=%2Fattendance"
-    )
     employee = login(client, EMP)
-    for page in ["/", "/login"]:
-        assert client.get(page, headers=employee).headers.get("location") == "/attendance"
-    assert (
-        client.get("/attendance", headers=employee, query_params={"t": "012345"}).status_code == 200
-    )
+    for headers in ({}, employee):
+        for path in ("/login", "/attendance"):
+            for params in ({}, {"t": "012345"}, {"next": "/attendance?t=012345"}):
+                denied = client.get(path, headers=headers, query_params=params)
+                assert denied.status_code == 403 and 'name="pin"' not in denied.text
+        assert "Scan at the counter" in client.get("/", headers=headers).text
+    assert employee.page("/attendance").status_code == 403
+    assert client.post("/api/auth/employee/login", json_data=EMP).status_code == 403
     assert client.get("/api/auth/session", headers=employee).json() == {"role": "EMPLOYEE"}
     admin = login(client, ADMIN)
     for page in ["/", "/admin/login"]:
@@ -96,11 +147,12 @@ def test_login_origin_and_role_boundaries(portal):
     conn.execute(
         "UPDATE users SET pin_hash=(SELECT pin_hash FROM users WHERE role='EMPLOYEE') WHERE role='SUPER_ADMIN'"
     )
+    scan = CounterSession(client)
     failures = [
         client.post(path, json_data=EMP),
-        client.post("/api/auth/employee/login", json_data=ADMIN),
+        scan.authenticate(ADMIN),
         client.post(path, json_data={**ADMIN, "email": "worker@example.test"}),
-        client.post("/api/auth/employee/login", json_data={**EMP, "phone": "admin"}),
+        scan.authenticate({**EMP, "phone": "admin"}),
     ]
     for _ in range(5):
         failures.append(client.post(path, json_data={**ADMIN, "password": "invalid"}))
@@ -163,9 +215,9 @@ def test_attendance(portal):
     second = login(c, {**ADMIN, "email": "second@example.test"})
     output = BytesIO()
     Image.new("RGB", (120, 120), "green").save(output, "JPEG")
-    window = int(time.time()) // 30
     data = {
-        "token": token_for_window(DEVICE_KEY, window),
+        "scan": employee.scan,
+        "token": employee.token,
         "selfie_base64": base64.b64encode(output.getvalue()).decode(),
     }
     path = "/api/attendance/submit"
@@ -176,18 +228,21 @@ def test_attendance(portal):
     first = c.post(path, json_data=data, headers=employee)
     assert first.status_code == 201, first.text
     assert first.json()["type"] == "CHECK_IN"
-    assert "Max-Age=7776000" in first.headers.get("set-cookie")
+    assert not first.headers.get("set-cookie")
     assert c.post(path, json_data=data, headers=employee).status_code == 409
     url = API + "selfies/" + first.json()["id"]
     assert c.get(url, headers=second).status_code == 404
     assert c.get(url, headers=admin).content == output.getvalue()
-    assert len(c.get("/api/attendance/me", headers=employee).json()) == 1
-    assert "Clock Out Now" in c.get("/attendance", headers=employee).text
+    assert len(employee.page("/api/attendance/me").json()) == 1
     conn.execute(
         "UPDATE attendances SET token_window=token_window-1, recorded_at=now()-interval '8 hours'"
     )
-    data["token"] = token_for_window(DEVICE_KEY, int(time.time()) // 30)
-    assert c.post(path, json_data=data, headers=employee).json()["type"] == "CHECK_OUT"
+    employee = CounterSession(c, session=employee).open()
+    assert "Clock Out Now" in employee.attendance.text
+    data.update(token=employee.token, scan=employee.scan)
+    checkout = c.post(path, json_data=data, headers=employee)
+    assert checkout.json()["type"] == "CHECK_OUT"
+    assert not checkout.headers.get("set-cookie")
     month = conn.execute(
         "SELECT to_char(min(recorded_at) AT TIME ZONE 'UTC','YYYY-MM') FROM attendances"
     ).fetchone()[0]
@@ -213,8 +268,10 @@ def test_device_and_crud(portal):
     }
     body = {"device_code": "DEMO-01", "local_ip": ip}
     url = "/api/devices/heartbeat"
-    assert c.post(url, json_data=body).status_code == 401
-    assert c.post(url, json_data=body, headers=headers).ok
+    rejected = c.post(url, json_data=body)
+    assert rejected.status_code == 401 and not rejected.headers.get("x-hadirkan-branch")
+    confirmed = c.post(url, json_data=body, headers=headers)
+    assert confirmed.ok and confirmed.headers.get("x-hadirkan-branch") == "main-street"
     assert c.post(url, json_data=body, headers=headers).status_code == 409
     row = c.get(API + "devices", headers=admin).json()[0]
     assert "secret_key" not in row and row["online"] and row["local_ip"] == ip
@@ -252,18 +309,16 @@ def test_settings_and_lockout(portal):
         ).fetchone()[0]
         != "123:fake"
     )
+    scan = CounterSession(c)
     for _ in range(5):
-        assert (
-            c.post("/api/auth/employee/login", json_data={**EMP, "pin": "999999"}).status_code
-            == 401
-        )
-    assert c.post("/api/auth/employee/login", json_data=EMP).status_code == 401
+        assert scan.authenticate({**EMP, "pin": "999999"}).status_code == 401
+    assert scan.authenticate(EMP).status_code == 401
 
 
 def test_bad_image_rate_limit(portal):
     client, conn = portal
     user = login(client, EMP)
-    data = {"token": "100000", "selfie_base64": "QUJD"}
+    data = {"scan": user.scan, "token": "100000", "selfie_base64": "QUJD"}
     for _ in range(12):
         assert (
             client.post("/api/attendance/submit", json_data=data, headers=user).status_code == 400
@@ -285,7 +340,8 @@ def test_rollback_and_backend_switch(portal, monkeypatch):
     output = BytesIO()
     Image.new("RGB", (200, 200), "blue").save(output, "WEBP")
     data = {
-        "token": token_for_window(DEVICE_KEY, int(time.time()) // 30),
+        "token": employee.token,
+        "scan": employee.scan,
         "selfie_base64": base64.b64encode(output.getvalue()).decode(),
     }
     with patch.object(LocalStorage, "put", side_effect=OSError("Disk full")):
@@ -334,7 +390,7 @@ def test_pin_and_tenant_boundaries(portal):
     assert c.patch(path, json_data={"pin": "123456"}, headers=admin).ok
     assert c.get("/api/attendance/me", headers=employee).status_code == 401
     renewed = login(c, {**EMP, "pin": "123456"})
-    assert c.get("/api/attendance/me", headers=renewed).status_code == 200
+    assert renewed.page("/api/attendance/me").status_code == 200
 
 
 def test_overnight_lateness():
@@ -361,7 +417,7 @@ def test_ui_ux_improvements(portal):
     import re
 
     client, _ = portal
-    employee_login = client.get("/login").text
+    employee_login = CounterSession(client).page("/login").text
     admin_login = client.get("/admin/login").text
     assert "/admin/login" not in employee_login and "admin" not in employee_login.lower()
     assert "data-toggle-secret" in employee_login
@@ -375,7 +431,8 @@ def test_ui_ux_improvements(portal):
         client.post(
             "/api/attendance/submit",
             json_data={
-                "token": token_for_window(DEVICE_KEY, int(time.time()) // 30),
+                "token": employee.token,
+                "scan": employee.scan,
                 "selfie_base64": base64.b64encode(img.getvalue()).decode(),
             },
             headers=employee,
@@ -523,13 +580,14 @@ def test_branch_data_and_employee_attendance(portal):
     assert c.get(path + "/qr.svg", **tab).ok
     assert c.get(path + "/qr.svg", headers=admin).status_code == 404
     assert c.post(path + "/rotate-secret", headers=admin).status_code == 404
-    wrong = c.post("/api/auth/employee/login", json_data={**EMP, "slug": "sby"})
+    wrong = CounterSession(c, device).authenticate({**EMP, "slug": "sby"})
     assert wrong.status_code == 401
-    staff = login(c, {**EMP, "slug": "sby", "pin": person["pin"]})
+    staff = login(c, {"phone": EMP["phone"], "pin": person["pin"]}, device)
     photo = BytesIO()
     Image.new("RGB", (80, 80), "blue").save(photo, "JPEG")
     data = {
-        "token": token_for_window(device["secret_key"], int(time.time()) // 30),
+        "token": staff.token,
+        "scan": staff.scan,
         "selfie_base64": base64.b64encode(photo.getvalue()).decode(),
     }
     result = c.post("/api/attendance/submit", headers=staff, json_data=data)
@@ -539,7 +597,12 @@ def test_branch_data_and_employee_attendance(portal):
     assert c.get(url, headers=admin).status_code == 404
     home_staff = login(c, EMP)
     assert (
-        c.get("/api/attendance/me", headers=home_staff, query_params={"branch": bid}).json() == []
+        c.get(
+            "/api/attendance/me",
+            headers=home_staff,
+            query_params={"branch": bid, "scan": home_staff.scan},
+        ).json()
+        == []
     )
     activity = c.get(
         "/admin/dashboard", headers={**admin, "HX-Request": "true"}, query_params={"branch": bid}
@@ -567,7 +630,7 @@ def test_delegated_permissions_and_owner_directory(delegated):
     for account in directory:
         assert set(account) == {"id", "name", "email", "role", "is_active", "branch_ids"}
     html = c.get("/admin/admins", headers=owner).text
-    assert "Add Admin" in html and "Store Manager" in html and "second@example.test" not in html
+    assert "Add Admin" in html and "Branch Manager" in html and "second@example.test" not in html
     assert html.count('name="branch_ids"') == 3 and html.count("data-toggle-secret") == 2
     assert "password_hash" not in html and MANAGER["password"] not in html
     manager = login(c, MANAGER)
@@ -755,10 +818,10 @@ def test_rollback_never_promotes_assigned_admin(delegated):
     c, conn, owner, admin_id, _ = delegated
     assert c.patch(ADMINS + "/" + admin_id, headers=owner, json_data={"is_active": False}).ok
     with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove operations"):
-        migrate(conn, "down", 1)
+        migrate(conn, "down", 2)
     # Isolate the older rollback guard independently of 0006 audit history.
     with conn.transaction(force_rollback=True):
         conn.execute("DELETE FROM audit_logs")
         with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove admin roles"):
-            migrate(conn, "down", 2)
+            migrate(conn, "down", 3)
     assert c.get(ADMINS, headers=owner).json()[1]["role"] == "ADMIN"

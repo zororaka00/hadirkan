@@ -15,8 +15,8 @@ test('branch, mobile navigation, credentials, history and expired session', asyn
   await page.locator('#branch [name=slug]').fill('east');
   await page.locator('#branch button.primary').click();
   await expect(page.locator('.page-heading')).toContainText('East Market');
-  await page.locator('[data-branch-picker]').selectOption({label:'Main Street Cafe'});
-  await expect(page.locator('.page-heading')).toContainText('Main Street Cafe');
+  await page.locator('[data-branch-picker]').selectOption({label:'Main Street Branch'});
+  await expect(page.locator('.page-heading')).toContainText('Main Street Branch');
   await page.setViewportSize({width:390,height:844});
   async function openMenu(label) {
     await page.locator('[data-nav-toggle]').click();

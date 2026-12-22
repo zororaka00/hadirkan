@@ -80,7 +80,7 @@ CREATE TRIGGER trg_users_updated_at
 BEFORE UPDATE ON users
 FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
--- 4. ESP32 Devices (Shop LAN TOTP Redirectors)
+-- 4. ESP32 Devices (Local network TOTP redirectors)
 CREATE TABLE devices (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id     UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,

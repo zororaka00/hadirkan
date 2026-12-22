@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 
 const source = readFileSync(new URL('../src/static/js/core.js', import.meta.url), 'utf8');
 
-function page(pathname, role, next = '', session = role) {
+function page(pathname, role, next = '', session = role, scan = '') {
   const trace = {requests: [], redirects: [], notice: {}, done: {hidden:true}};
   const listeners = {};
   const form = {
@@ -27,7 +27,7 @@ function page(pathname, role, next = '', session = role) {
       querySelector: key => ({'#notice':trace.notice, '#setup-complete':trace.done})[key],
       body: {append() {}}
     },
-    FormData: class { *[Symbol.iterator]() {} },
+    FormData: class { *[Symbol.iterator]() {yield ['scan',scan];} },
     setTimeout() {}, clearTimeout() {},
     fetch: async (uri, options) => {
       trace.requests.push(uri);
@@ -56,12 +56,12 @@ test('missing or stale cookies display a notice without navigating', async () =>
   }
 });
 
-test('each sign-in page accepts only its own destinations, including a leading zero in a QR code', async () => {
+test('employee sign-in ignores next and admin destinations stay on the allow list', async () => {
   const branch = '/admin/branches?branch=981bcbef-aae9-48ee-851c-486207948e57';
   for (const [path,role,next,target] of [
-    ['/login','EMPLOYEE','/attendance?t=012345','/attendance?t=012345'],
-    ['/login','EMPLOYEE','/attendance?t=1234567','/attendance'],
-    ['/login','EMPLOYEE','/admin/settings','/attendance'],
+    ['/login','EMPLOYEE','/attendance?t=012345','/'],
+    ['/login','EMPLOYEE','/attendance?t=1234567','/'],
+    ['/login','EMPLOYEE','/admin/settings','/'],
     ['/admin/login','ADMIN','/admin/devices','/admin/devices'],
     ['/admin/login','SUPER_ADMIN','/admin/admins','/admin/admins'],
     ['/admin/login','ADMIN','/admin/admins','/admin/dashboard'],
@@ -69,7 +69,7 @@ test('each sign-in page accepts only its own destinations, including a leading z
     ['/admin/login','SUPER_ADMIN',branch,branch],
     ['/admin/login','ADMIN',branch,branch],
     ['/admin/login','ADMIN',branch + '&next=//other.test','/admin/dashboard'],
-    ['/login','EMPLOYEE',branch,'/attendance'],
+    ['/login','EMPLOYEE',branch,'/'],
     ['/admin/login','ADMIN','/attendance?t=123456','/admin/dashboard'],
     ['/admin/login','ADMIN','//other.test/admin/dashboard','/admin/dashboard'],
     ['/admin/login','ADMIN','/admin/login','/admin/dashboard'],
@@ -79,6 +79,15 @@ test('each sign-in page accepts only its own destinations, including a leading z
     await p.submit();
     assert.deepEqual(p.trace.redirects,[target]);
     if (path !== '/setup') assert.equal(p.trace.path,path);
+  }
+});
+
+test('only a well formed scan reference follows employee sign-in', async()=>{
+  const scan='0'.repeat(32);
+  for (const ref of [scan,scan+'&next=//example.com']) {
+    const p=page('/login','EMPLOYEE','//example.com','EMPLOYEE',ref);
+    await p.submit();
+    assert.deepEqual(p.trace.redirects,[ref===scan?'/attendance?scan='+scan:'/']);
   }
 });
 
@@ -93,7 +102,7 @@ test('a completed setup cannot be resubmitted if cookies are blocked', async () 
 });
 
 test('sign-out returns to the appropriate form', async () => {
-  for (const [path,target] of [['/attendance','/login'],['/admin/reports','/admin/login']]) {
+  for (const [path,target] of [['/attendance','/'],['/admin/reports','/admin/login']]) {
     const p = page(path,'ADMIN');
     await p.logout();
     assert.deepEqual(p.trace.requests,['/api/auth/logout']);

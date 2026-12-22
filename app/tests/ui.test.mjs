@@ -92,6 +92,10 @@ function makeEl(tag, opts = {}) {
       if (sel === '#notice') return el.id === 'notice';
       if (sel === '#confirm-dialog') return el.id === 'confirm-dialog';
       if (sel === '#confirm-title') return el.id === 'confirm-title';
+      if (sel === '#credentials') return el.id === 'credentials';
+      if (sel === '[name=setup_bundle]') return el.name === 'setup_bundle';
+      if (sel === '[name=device_code]') return el.name === 'device_code';
+      if (sel === '[name=secret_key]') return el.name === 'secret_key';
       if (sel === '.toast') return el.classList.contains('toast') || el.className.split(/\s+/).includes('toast');
       if (sel === '.secret-field') return el.classList.contains('secret-field');
       if (sel === '.shell') return el.classList.contains('shell');
@@ -398,7 +402,8 @@ test('CSS build quotes Tailwind content glob and includes utilities across all t
     '.report-summary',
     '.table-controls',
     '.table-filters',
-    '.manual-form',
+    '.shift-top',
+    '.login-branch',
     '.cell-actions-grid',
     '.max-w-sm{',
     '.w-full{',
@@ -467,6 +472,62 @@ test('custom confirm dialog replaces native confirm for delete and flashes toast
   assert.deepEqual(app.requests, [{ url: '/api/admin/employees/e1', method: 'DELETE' }]);
   assert.equal(app.reloads, 1);
   assert.match(app.store.get('hadirkan_toast') || '', /Record deleted/);
+});
+
+test('Copy Setup fills the ESP32 portal without a branch field', async () => {
+  const root = makeEl('body');
+  const dialog = makeEl('dialog', {id:'credentials',dataset:{branchCode:'main-street'}});
+  const copy = makeEl('button', {dataset:{copyField:'setup_bundle',copyLabel:'Setup'}});
+  dialog.append(...['setup_bundle','device_code','secret_key'].map(name => makeEl('input',{name})), copy);
+  root.append(dialog);
+  const app = mountApp(root,'/admin/devices');
+  const server = 'https://attendance.example.test:8443';
+  const code = 'Device-1';
+  const secret = 'a'.repeat(32);
+  app.ctx.location.origin = server;
+  app.ctx.credentials({device_code:code,secret_key:secret});
+  await app.emit('click',{target:copy});
+  assert.deepEqual(app.copied,[[server,code,secret,'main-street'].join('|')]);
+  const portal = readFileSync(new URL('../../firmware/src/setup_html.h',import.meta.url),'utf8');
+  const elements = {server:{},code:{},secret:{}};
+  const fields = {bundle:{form:{elements}},manual:makeEl('details'),status:makeEl('small')};
+  runInNewContext(portal.split('<script>')[1].split('</script>')[0],{
+    document:{getElementById:key=>fields[key]}
+  });
+  fields.bundle.value=app.copied[0];
+  fields.bundle.oninput();
+  assert.equal(elements.server.value,server);
+  assert.equal(elements.code.value,code);
+  assert.equal(elements.secret.value,secret);
+  assert.equal(fields.manual.open,false);
+  assert.match(fields.status.textContent,/main-street/);
+  assert.ok(!fields.status.textContent.includes(secret));
+  fields.bundle.value='invalid';
+  fields.bundle.oninput();
+  assert.equal(fields.manual.open,true);
+  assert.equal(elements.secret.value,'');
+});
+
+test('assisted checkout submits either an actual time or a server time request with a reason', async () => {
+  const form=makeEl('form',{dataset:{api:'/api/admin/history/check-in/checkout'}});
+  const useNow=makeEl('input',{type:'checkbox',name:'use_now'});
+  form.append(useNow);
+  const sent=[];
+  const app=mountApp(form,'/admin/history',{fetch:async(url,opts)=>{
+    sent.push(JSON.parse(opts.body));
+    return {ok:true,json:async()=>({manual_entry:true})};
+  }});
+  app.ctx.FormData=class {
+    *[Symbol.iterator]() {
+      yield ['reason','Confirmed by supervisor'];
+      if (!useNow.checked) yield ['checkout','2026-12-19T17:32'];
+    }
+  };
+  for (const checked of [true,false]) {
+    useNow.checked=checked;
+    await app.emit('submit',{target:form,preventDefault(){}});
+  }
+  assert.deepEqual(sent,['now','2026-12-19T17:32'].map(checkout=>({checkout,reason:'Confirmed by supervisor'})));
 });
 
 test('copy field button writes secret to clipboard and triggers top-center success toast', async () => {

@@ -1,8 +1,16 @@
 'use strict';
 (() => {
-  let token = new URLSearchParams(location.search).get('t') || '';
+  const data = find('#attendance').dataset;
+  const {branchName, timezone, scan: nonce, now, expires} = data;
+  let token = data.token;
+  delete data.scan;
+  delete data.token;
+  let serverNow = serverClock(now);
+  const expiry = Date.parse(expires);
+  const sessionEnd = Date.parse(data.sessionExpires);
+  const sessionTime = find('#session-time');
+  let ended = false;
   history.replaceState(null, '', '/attendance');
-  const {shop, timezone} = find('#attendance').dataset;
   const video = find('video');
   const snap = find('#snap');
   const hint = find('#hint');
@@ -14,6 +22,106 @@
     timeZone: timezone, month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
   });
   let generation = 0, saving = false;
+  const shift = find('#shift');
+  let checkIn = shift.dataset.checkIn;
+  let scheduled = Date.parse(shift.dataset.scheduled);
+  let deadline = Date.parse(shift.dataset.deadline);
+  let checking = false;
+  function setNext(out) {
+    const next = find('#next');
+    next.textContent = out ? 'Next: Clock Out' : 'Next: Clock In';
+    next.className = out ? 'pill' : 'pill ok';
+  }
+  function countdown(ms) {
+    const seconds = Math.max(0, Math.ceil(ms / 1000));
+    return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map(n => String(n).padStart(2, '0')).join(':');
+  }
+  function endSession() {
+    if (ended) return;
+    ended = true;
+    clearInterval(tickTimer);
+    clearInterval(statusTimer);
+    stop();
+    checkIn = token = '';
+    snap.disabled = true;
+    find('#attendance').remove();
+    find('#session-ended').hidden = false;
+  }
+  function sessionActive(time = serverNow()) {
+    if (ended) return false;
+    if (time < sessionEnd) return true;
+    endSession();
+    return false;
+  }
+  function tick() {
+    const time = serverNow();
+    if (!sessionActive(time)) return;
+    sessionTime.textContent = countdown(sessionEnd - time).slice(3);
+    sessionTime.dataset.soon = String(sessionEnd - time <= 60000);
+    if (token && !saving) {
+      if (time >= expiry) scan('Scan expired. Scan the counter QR again.');
+      else find('#scan-expiry').textContent = 'Scan expires in ' + Math.ceil((expiry - time) / 1000) + 's';
+    }
+    if (!checkIn) return;
+    const hasSchedule = Number.isFinite(scheduled);
+    const due = hasSchedule && time >= scheduled;
+    const useSchedule = hasSchedule && scheduled <= deadline && !due;
+    shift.hidden = false;
+    shift.dataset.due = String(due || time >= deadline);
+    find('#shift-target').textContent = hasSchedule ? 'Scheduled end · ' + shortClock.format(scheduled) : 'No shift schedule assigned';
+    find('#shift-limit').textContent = 'Latest clock out · ' + shortClock.format(deadline) + ' · ' + timezone;
+    find('#shift-label').textContent = useSchedule ? 'Shift ends in' : 'Time left to clock out';
+    find('#shift-time').textContent = countdown((useSchedule ? scheduled : deadline) - time);
+    const action = token ? 'Take a selfie and tap Clock Out Now.' : 'Scan the counter QR again when you leave.';
+    find('#shift-note').textContent = due ? 'Your shift has ended. Clock out now or ask your manager for help.' :
+      action + (useSchedule ? ' You can clock out early.' : '');
+    if (time >= deadline) {
+      find('#shift-label').textContent = 'Clock out window closed';
+      find('#shift-note').textContent = 'Ask your manager to record your actual leaving time.';
+      if (token && !saving) scan('Your 16 hour window has closed. A new scan starts a new shift.');
+      find('#next').textContent = 'Missed Clock Out';
+      // Allow a final status update if a manager closed the shift while the tab slept.
+      if (time > deadline + 60000) checkIn = '';
+    }
+  }
+  async function refreshShift() {
+    if (checking || !checkIn || document.hidden || saving || !sessionActive()) return;
+    const id = checkIn;
+    checking = true;
+    try {
+      const status = await requestWithTimeout('/api/attendance/shift?check_in=' + encodeURIComponent(id),
+        {cache:'no-store'}, readJSON);
+      if (id !== checkIn || saving || !sessionActive()) return;
+      serverNow = serverClock(status.server_now);
+      if (status.checkout) {
+        checkIn = '';
+        setNext(false);
+        shift.hidden = true;
+        if (token) { stop(); token = ''; find('#capture').hidden = true; }
+        find('#rescan').hidden = true;
+        find('#success').hidden = false;
+        find('#success h2').textContent = '✓ Clocked out';
+        find('#success p').textContent = (status.manual_entry ? 'Recorded by a manager · ' : '') + clock.format(new Date(status.checkout));
+        addActivity(status.manual_entry ? 'Check Out · Manual' : 'Check Out', new Date(status.checkout));
+      }
+      tick();
+    } catch (error) {
+      if (error.status === 401) endSession();
+    } finally { checking = false; }
+  }
+  function addActivity(label, stamp) {
+    find('.empty')?.remove();
+    const item = document.createElement('li');
+    item.className = 'line';
+    const left = document.createElement('span');
+    left.textContent = label;
+    const right = document.createElement('time');
+    right.className = 'sub';
+    right.textContent = shortClock.format(stamp).replace(', ', ' · ');
+    item.append(left, right);
+    find('#history').prepend(item);
+  }
   function stop() {
     generation++;
     video.srcObject?.getTracks().forEach(track => track.stop());
@@ -27,6 +135,7 @@
     if (message) find('#scan-text').textContent = message;
   }
   async function start() {
+    if (!sessionActive()) return;
     if (!/^[0-9]{6}$/.test(token)) return scan();
     find('#rescan').hidden = true;
     find('#capture').hidden = false;
@@ -38,13 +147,13 @@
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {facingMode:'user', width:{ideal:960}, height:{ideal:960}}, audio:false
       });
-      if (attempt !== generation || document.hidden) {
+      if (attempt !== generation || document.hidden || !sessionActive()) {
         stream.getTracks().forEach(track => track.stop());
         return;
       }
       video.srcObject = stream;
       await video.play();
-      if (attempt !== generation) return;
+      if (attempt !== generation || !sessionActive()) return;
       hint.textContent = 'Keep your face and the counter in view.';
       snap.disabled = false;
     } catch {
@@ -52,7 +161,7 @@
       stop();
       hint.textContent = 'Allow camera access in your browser and open the secure HTTPS page.';
       retry.hidden = false;
-      if (typeof notice === 'function') notice('Camera permission required. Allow access or enter code manually.', 'warning');
+      if (typeof notice === 'function') notice('Camera permission required. Allow access and try again.', 'warning');
     }
   }
   function capture() {
@@ -69,8 +178,8 @@
       ctx.fillRect(0,canvas.height-font*3.5,canvas.width,font*3.5);
       ctx.fillStyle = '#fff';
       ctx.font = 'bold ' + font + 'px sans-serif';
-      ctx.fillText(shop,12,canvas.height-font*2,canvas.width-24);
-      ctx.fillText(clock.format(Date.now()),12,canvas.height-font*.6,canvas.width-24);
+      ctx.fillText(branchName,12,canvas.height-font*2,canvas.width-24);
+      ctx.fillText(clock.format(serverNow()),12,canvas.height-font*.6,canvas.width-24);
       for (const quality of [.84,.67,.5]) {
         const encoded = canvas.toDataURL('image/jpeg',quality).split(',')[1];
         if (encoded.length <= 204800) return encoded;
@@ -79,12 +188,13 @@
     throw new Error('Could not compress this frame. Try again.');
   }
   snap.onclick = async () => {
-    if (saving) return;
+    if (saving || !token || !sessionActive()) return;
+    if (serverNow() >= expiry) return scan('Scan expired. Scan the counter QR again.');
     saving = snap.disabled = true;
-    if (manualSwitch) manualSwitch.disabled = true;
     hint.textContent = 'Saving your attendance…';
     try {
-      const row = await send('/api/attendance/submit','POST',{token,selfie_base64:capture()});
+      const row = await send('/api/attendance/submit','POST',{scan:nonce,token,selfie_base64:capture()});
+      if (!sessionActive()) return;
       token = '';
       stop();
       const label = row.type === 'CHECK_IN' ? 'Clocked in' : 'Clocked out';
@@ -95,52 +205,45 @@
       find('#success').hidden = false;
       find('#success h2').textContent = '✓ ' + label;
       find('#success p').textContent = row.device + ' · ' + date;
-      find('.empty')?.remove();
-      const item = document.createElement('li');
-      item.className = 'line';
-      if (typeof item.append === 'function') {
-        const left = document.createElement('span');
-        left.textContent = rowLabel;
-        const right = document.createElement('time');
-        right.className = 'sub';
-        right.textContent = shortClock.format(stamp).replace(', ', ' · ');
-        item.append(left, right);
-      } else {
-        item.textContent = label + ' · ' + date;
+      addActivity(rowLabel, stamp);
+      serverNow = serverClock(row.server_now);
+      setNext(row.type === 'CHECK_IN');
+      checkIn = row.shift ? row.id : '';
+      shift.hidden = !checkIn;
+      if (row.shift) {
+        scheduled = Date.parse(row.shift.scheduled);
+        deadline = Date.parse(row.shift.deadline);
+        tick();
       }
-      find('#history').prepend(item);
       if (typeof notice === 'function') notice(label + ' recorded.', 'success');
     } catch (error) {
+      if (error.status === 401) return endSession();
+      if (!sessionActive()) return;
       if (typeof notice === 'function') notice(error.message, 'error');
-      if ([400,409,429].includes(error.status)) return scan(error.message);
-      if (error.status === 401) return location.replace('/login');
+      if ([400,403,409,429].includes(error.status)) return scan(error.message);
       hint.textContent = error.message;
       snap.disabled = false;
     } finally {
       saving = false;
-      if (manualSwitch) manualSwitch.disabled = false;
       if (token && !document.hidden && !video.srcObject) start();
     }
   };
   retry.onclick = start;
-  const manualSwitch = find('#manual-switch');
-  if (manualSwitch) manualSwitch.onclick = () => scan();
-  find('#manual').onsubmit = event => {
-    event.preventDefault();
-    const input = event.target.elements.token;
-    token = input.value.trim();
-    if (!/^[0-9]{6}$/.test(token)) {
-      token = '';
-      input.focus();
-      return notice('Enter the six digit code shown on the counter.', 'error');
-    }
-    event.target.reset();
-    start();
+  find('#done').onclick = () => {
+    find('#success').hidden = true;
+    if (!checkIn) scan('Scan the counter QR at the start of your next shift.');
   };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stop();
-    else if (token && !saving) start();
+    else {
+      tick();
+      refreshShift();
+      if (token && !saving) start();
+    }
   });
+  const tickTimer = setInterval(tick, 1000);
+  const statusTimer = setInterval(refreshShift, 30000);
+  tick();
   window.addEventListener('pagehide', stop);
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
   start();

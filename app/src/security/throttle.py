@@ -13,6 +13,8 @@ def allow(request):
     path = request.url.path
     if path == "/api/devices/heartbeat":
         group, maximum = "device", 180
+    elif path == "/scan":
+        group, maximum = "scan", 240
     elif path == "/api/setup":
         group, maximum = "setup", 20
     elif path in ("/api/auth/logout", "/api/auth/session"):

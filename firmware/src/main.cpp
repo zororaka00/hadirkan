@@ -2,6 +2,7 @@
 #include <DNSServer.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
+#include <esp_random.h>
 #include <esp_sntp.h>
 #include <atomic>
 #include "config_manager.h"
@@ -40,7 +41,7 @@ static void provision() {
       web.send(400, "text/plain", "Check your Wi-Fi, network settings, HTTPS origin and device credentials.");
       return;
     }
-    web.send(200, "text/plain", "Saved. Restarting on shop Wi-Fi.");
+    web.send(200, "text/plain", "Saved. Reconnecting to your Wi-Fi network.");
     delay(500);
     ESP.restart();
   });
@@ -63,11 +64,23 @@ static void heartbeat(void *) {
     String payload = cfg.code + "\n" + ip + "\n" + stamp;
     char sig[65];
     if (signHeartbeat(cfg.secret.c_str(), payload.c_str(), sig)) {
+      const char *headers[] = {"X-Hadirkan-Branch"};
+      request.collectHeaders(headers, 1);
       request.addHeader("Content-Type", "application/json");
       request.addHeader("X-Timestamp", stamp);
       request.addHeader("X-Signature", sig);
       int status = request.POST("{\"device_code\":\"" + cfg.code + "\",\"local_ip\":\"" + ip + "\"}");
-      if (status != 200) Serial.printf("Heartbeat failed (%d)\n", status);
+      if (status != 200) {
+        Serial.printf("Heartbeat failed (%d)\n", status);
+      } else {
+        // Only the server can confirm the branch. Never use the setup preview for access.
+        static String confirmed;
+        String branch = request.header("X-Hadirkan-Branch");
+        if (branch.length() && branch != confirmed) {
+          confirmed = branch;
+          Serial.printf("Branch confirmed: %s\n", confirmed.c_str());
+        }
+      }
     }
     request.end();
   }
@@ -84,7 +97,7 @@ static void beginSync() {
   configTime(0, 0, "pool.ntp.org", "time.google.com");
 }
 
-static void connectShop() {
+static void connectNetwork() {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(false);
   if (cfg.ip.length()) {
@@ -102,7 +115,7 @@ static void connectShop() {
   WiFi.begin(cfg.ssid.c_str(), cfg.password.c_str());
 }
 
-static void setupShop() {
+static void setupCounter() {
   sntp_set_time_sync_notification_cb([](struct timeval *tv) {
     if (tv->tv_sec > 1700000000) {
       lastSync = millis();
@@ -112,12 +125,18 @@ static void setupShop() {
   sntp_set_sync_interval(SIX_HOURS);
   web.on("/", HTTP_GET, []() {
     noStore();
-    char token[7];
-    if (!synced || !totp(cfg.secret.c_str(), time(nullptr), token)) {
+    uint8_t randomBytes[16];
+    esp_fill_random(randomBytes, sizeof(randomBytes));
+    char nonce[33], signature[65];
+    for (int i = 0; i < 16; i++) snprintf(nonce + i * 2, 3, "%02x", randomBytes[i]);
+    const uint32_t epoch = time(nullptr);
+    if (!synced || !signScan(cfg.secret.c_str(), cfg.code.c_str(), epoch, nonce, signature)) {
       web.send(503, "text/html", "<p>Device syncing clock, please refresh in 5 seconds</p>");
       return;
     }
-    web.sendHeader("Location", cfg.server + "/attendance?t=" + token);
+    web.sendHeader("Referrer-Policy", "no-referrer");
+    web.sendHeader("Location", cfg.server + "/scan?d=" + cfg.code + "&w=" +
+                   String(epoch / 30) + "&n=" + nonce + "&s=" + signature);
     web.send(302, "text/plain", "");
   });
   web.on("/health", HTTP_GET, []() {
@@ -126,7 +145,7 @@ static void setupShop() {
         "\",\"local_ip\":\"" + WiFi.localIP().toString() + "\",\"ntp_synced\":" +
         (synced ? "true" : "false") + ",\"uptime_sec\":" + String(millis()/1000) + "}");
   });
-  connectShop();
+  connectNetwork();
 }
 
 void setup() {
@@ -141,10 +160,10 @@ void setup() {
   }
   provisioning = !cfg.load();
   if (provisioning) provision();
-  else setupShop();
+  else setupCounter();
 }
 
-static Led serviceShop() {
+static Led serviceCounter() {
   uint32_t now = millis();
   if (WiFi.status() != WL_CONNECTED) {
     if (connected) {
@@ -156,7 +175,7 @@ static Led serviceShop() {
     }
     if (now - attempt >= waitMs) {
       waitMs = min(60000UL, (unsigned long)waitMs * 2);
-      connectShop();
+      connectNetwork();
     }
     return waitMs == 15000 ? Led::Connecting : Led::Error;
   }
@@ -192,6 +211,6 @@ void loop() {
     updateLed(Led::Setup);
     dns.processNextRequest();
     web.handleClient();
-  } else updateLed(serviceShop());
+  } else updateLed(serviceCounter());
   delay(1);
 }

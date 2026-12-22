@@ -8,7 +8,8 @@
 {% else %}<p class="sub">Add a device to check connection status.</p>{% endfor %}
 </section>
 <section class="panel">
-<div class="head-inline"><h3>Today Activity</h3><a href="/admin/history?branch={{ user.organization_id }}">View History</a><div class="meta-inline"><span class="live-dot" aria-hidden="true"></span><span class="sub">Auto refresh 30s · {{ user.timezone }}</span></div></div>
+<div class="head-inline"><h3>Today Activity</h3><a href="/admin/history?branch={{ user.organization_id }}">View History</a>
+<a class="button" href="/admin/history?branch={{ user.organization_id }}&amp;status=in_progress&amp;from={{ since_yesterday }}">Help Clock Out</a><div class="meta-inline"><span class="live-dot" aria-hidden="true"></span><span class="sub">Auto refresh 30s · {{ user.timezone }}</span></div></div>
 <div class="table-box" data-table="activity" data-default-size="10">
 <div class="table-controls">
 <label class="table-search"><span class="sr-only">Search activity</span><input type="search" data-table-search placeholder="Search employee or counter"></label>

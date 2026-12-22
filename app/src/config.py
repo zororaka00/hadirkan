@@ -23,7 +23,6 @@ class Settings(BaseSettings):
     setup_token: str = Field(default="", repr=False)
     jwt_secret: str = Field(min_length=32)
     app_encryption_key: str
-    employee_session_days: int = Field(default=90, gt=0)
     admin_session_days: int = Field(default=7, gt=0)
     storage_driver: Literal["local", "s3"] = "local"
     local_storage_dir: Path = Path("storage/selfies")

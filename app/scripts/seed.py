@@ -19,7 +19,7 @@ def seed(
     password,
     pin,
     key,
-    name="Main Street Cafe",
+    name="Main Street Branch",
     slug="main-street",
     email="admin@example.test",
     timezone="UTC",

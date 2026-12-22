@@ -20,7 +20,7 @@ async def search(conn, user, params):
         not 0 <= (end - start).days <= 365
         or size not in (10, 25, 50, 100)
         or not 1 <= page <= 10000000
-        or status not in ("", "late", "ontime", "incomplete", "manual")
+        or status not in ("", "late", "ontime", "in_progress", "incomplete", "manual")
     ):
         raise Problem(400, "Choose a valid period of up to 366 days and a valid filter.")
     employee = params.get("employee", "")
@@ -48,18 +48,22 @@ async def search(conn, user, params):
         WINDOW seq AS (PARTITION BY user_id ORDER BY recorded_at,id)
     ), paired AS (
         SELECT *,type='CHECK_IN' AND (next_type IS DISTINCT FROM 'CHECK_OUT' OR
-            next_at>recorded_at+interval '16 hours') AS incomplete
+            next_at>recorded_at+interval '16 hours') AS unpaired
         FROM ordered WHERE recorded_at<%(end)s
+    ), classified AS (
+        SELECT *, unpaired AND recorded_at+interval '16 hours'>=now() AS in_progress,
+            unpaired AND recorded_at+interval '16 hours'<now() AS incomplete
+        FROM paired
     ), filtered AS (
-        SELECT * FROM paired WHERE (%(device)s::uuid IS NULL OR device_id=%(device)s)
+        SELECT * FROM classified WHERE (%(device)s::uuid IS NULL OR device_id=%(device)s)
           AND CASE %(status)s WHEN 'late' THEN late_minutes>0 WHEN 'manual' THEN manual_entry
               WHEN 'ontime' THEN type='CHECK_IN' AND late_minutes=0
-              WHEN 'incomplete' THEN incomplete ELSE true END
+              WHEN 'in_progress' THEN in_progress WHEN 'incomplete' THEN incomplete ELSE true END
     ), batch AS (
         SELECT * FROM filtered ORDER BY recorded_at DESC,id DESC LIMIT %(size)s OFFSET %(offset)s
     )
     SELECT t.total,b.id,b.type,b.recorded_at AT TIME ZONE %(zone)s AS recorded_at,
-        b.late_minutes,b.has_photo,b.manual_entry,b.manual_reason,b.incomplete,u.name,d.name AS device,
+        b.late_minutes,b.has_photo,b.manual_entry,b.manual_reason,b.in_progress,b.incomplete,u.name,d.name AS device,
         actor.name AS author
     FROM (SELECT count(*) AS total FROM filtered) t LEFT JOIN batch b ON true
     LEFT JOIN users u ON u.id=b.user_id LEFT JOIN devices d ON d.id=b.device_id
@@ -87,14 +91,18 @@ async def search(conn, user, params):
 
 async def correct(conn, user, check_in, data):
     reason = field(data, "reason", 500)
-    local = datetime.strptime(field(data, "checkout", 16), "%Y-%m-%dT%H:%M")
-    zone = ZoneInfo(user["timezone"])
-    stamp = local.replace(tzinfo=zone).astimezone(UTC)
-    if (
-        stamp.astimezone(zone).replace(tzinfo=None) != local
-        or local.replace(tzinfo=zone, fold=1).astimezone(UTC) != stamp
-    ):
-        raise Problem(400, "Choose an unambiguous time in this branch.")
+    value = field(data, "checkout", 16)
+    if value == "now":
+        stamp = datetime.now(UTC)
+    else:
+        local = datetime.strptime(value, "%Y-%m-%dT%H:%M")
+        zone = ZoneInfo(user["timezone"])
+        stamp = local.replace(tzinfo=zone).astimezone(UTC)
+        if (
+            stamp.astimezone(zone).replace(tzinfo=None) != local
+            or local.replace(tzinfo=zone, fold=1).astimezone(UTC) != stamp
+        ):
+            raise Problem(400, "Choose an unambiguous time in this branch.")
     org = user["organization_id"]
     original = await one(
         conn,

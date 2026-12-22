@@ -34,8 +34,10 @@ start = perf_counter()
 code, headers, _ = fetch("/")
 assert code == 302
 assert re.fullmatch(
-    re.escape(args.origin.rstrip("/")) + r"/attendance\?t=[0-9]{6}", headers["Location"]
+    re.escape(args.origin.rstrip("/")) + r"/scan\?d=" + re.escape(health["device_code"])
+    + r"&w=\d+&n=[a-f0-9]{32}&s=[a-f0-9]{64}", headers["Location"]
 )
+assert fetch("/")[1]["Location"] != headers["Location"]
 assert headers["Cache-Control"] == "no-store, no-cache, must-revalidate, max-age=0"
 assert headers["Pragma"] == "no-cache" and headers["Expires"] == "0"
 print(

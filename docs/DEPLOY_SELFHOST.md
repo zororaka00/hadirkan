@@ -30,7 +30,7 @@ Allow HTTPS from the counter to the server and keep the counter's HTTP service p
 
 Use a direct connection from the trusted reverse proxy to the app. The Caddy example overwrites X-Real-IP with the address of the connecting client. In `app/.env`, set `TRUSTED_PROXIES` to the immediate proxy address as seen by the app. With Docker this may be a bridge gateway. Separate multiple IPs or CIDR ranges with spaces. Keep the app port private. Leave the setting empty if the proxy does not overwrite X-Real-IP. Empty uses only the direct peer, so all users behind one proxy may share a quota.
 
-Each worker limits requests per client IP over 60 seconds. Login and account edits share 60 requests, session checks and logout share 180, setup accepts 20, and device heartbeats accept 180. These in-memory limits reset on restart. For multiple workers or replicas, enforce a shared limit at your entry proxy as well.
+Each worker limits requests per client IP over 60 seconds. Login and account edits share 60 requests, session checks and logout share 180, setup accepts 20, device heartbeats accept 180 and scans accept 240. These in-memory limits reset on restart. For multiple workers or replicas, enforce a shared limit at your entry proxy as well.
 
 The image checks `GET /health`. Expect HTTP 503 until migrations are ready and HTTP 200 with `{"status":"ok"}` after a successful database query. Schema compatibility is checked at startup and retried while pending. Use `docker compose ps` to check health. Run migrations before opening traffic. The database has a separate health check.
 
@@ -43,7 +43,7 @@ Open your HTTPS origin. While no administrator exists, the site redirects to `/s
 3. Enter the owner's name, email address and the same password twice. Use 12 to 256 characters. Enter the setup token if prompted.
 4. Select **Create workspace**. The site signs you into the dashboard. A second submission cannot create another owner. You can remove the setup token from `app/.env` after setup and recreate the app container. This does not reopen setup.
 
-Return to `/admin/login` with your email and password. Employees use `/login` with their branch code, phone number and PIN. Keep Secure cookies enabled. If your browser rejects the cookie after registration, the account already exists. Correct the HTTPS origin and sign in as the administrator.
+Return to `/admin/login` with your email and password. Employees open the counter on their workplace Wi-Fi, check the displayed branch and sign in with their phone number and PIN. Direct employee links are blocked. Keep Secure cookies enabled. If your browser rejects the cookie after registration, the account already exists. Correct the HTTPS origin and sign in as the administrator.
 
 ## Upgrade for multiple branches
 
@@ -55,11 +55,15 @@ docker compose exec app python scripts/migrate.py up
 docker compose exec app python scripts/migrate.py status
 ```
 
-Check for `0004_admin_branches APPLIED`, `0005_admin_roles APPLIED` and `0006_operations APPLIED`. Confirm the app is healthy. Migration 0006 adds the audit log, branch archives, manual clock outs and photo expiry. The migration does not remove photos. Sign in at `/admin/login` with the original owner account. Confirm **Super Admin** appears in the menu and the original workspace appears as **Main** in **Branch**. The workspace slug is now labeled **Branch Code**. Employee PINs and device configuration remain valid. There is no need to repeat setup.
+Check for `0004_admin_branches APPLIED`, `0005_admin_roles APPLIED`, `0006_operations APPLIED` and `0007_counter_scans APPLIED`. Confirm the app is healthy. Migration 0006 adds the audit log, branch archives, manual clock outs and photo expiry. The migration does not remove photos. Sign in at `/admin/login` with the original owner account. Confirm **Super Admin** appears in the menu and the original workspace appears as **Main** in **Branch**. The workspace slug is now labeled **Branch Code**. Existing employee PINs and device credentials remain valid.
+
+**Coordinate the web and firmware upgrade.** Migration 0007 adds temporary scan tickets. Update each [ESP32](../firmware/README.md) to the matching firmware without erasing its settings. An old board may show Online while its legacy `/attendance?t=` links are refused. Existing QR stickers work as long as the local IP stays the same. Keep proxy query strings out of access logs. On a phone, confirm a direct visit to `/login` returns scan instructions with status 403. Scan the counter, verify the branch, sign in, then scan again within 30 minutes to check that a fresh link opens the camera without another PIN. Resume traffic after checking each counter.
+
+**Employee sessions on upgrade.** If migration 0007 is applied and your devices already issue signed `/scan` links, deploy the updated web app to enforce the 30-minute limit. This change requires no new migration or firmware installation. An old `EMPLOYEE_SESSION_DAYS` setting is ignored. Older long-lived employee sessions are rejected immediately. After 30 minutes from successful sign-in, check that a new scan requests the employee's phone number and PIN. A session ending does not record a clock out. Admin sessions retain their configured lifetime.
 
 Migration 0005 treats each legacy administrator as an independent Super Admin. Each keeps their original workspace and additional branch grants. If you used custom SQL to add administrators before upgrading, review those accounts first. The migration cannot identify staff accounts you created outside the application. Integrations that check login or session responses must recognize `SUPER_ADMIN` as well as `ADMIN`.
 
-Use **Branch** → **Add Branch** for each additional workspace under this login. Choose the branch before registering devices or adding staff. Changing a branch code changes what employees enter at their next login. See [Manage multiple branches](../README.md#manage-multiple-branches).
+Use **Branch** → **Add Branch** for each additional workspace under this login. Choose the branch before registering devices or adding staff. Renaming a branch or changing its code updates the label employees see on their next scan. See [Manage multiple branches](../README.md#manage-multiple-branches).
 
 Use **Admin** → **Add Admin** to delegate existing branches. An admin account can cover one or more branches. See [Assign admin access](../README.md#assign-admin-access). To verify, sign in as a delegated admin in a separate browser session and check **Branch**. Only their assignments should be visible. The **Admin** menu and **Add Branch** button should be absent.
 

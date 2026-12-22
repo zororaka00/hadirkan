@@ -76,7 +76,7 @@ async def admin_context(request, conn, user):
     branch = allowed[0]
     user.update(
         organization_id=branch["id"],
-        shop=branch["name"],
+        branch_name=branch["name"],
         slug=branch["slug"],
         timezone=branch["timezone"],
     )
@@ -111,14 +111,10 @@ async def page_redirect(request, conn, user, role):
             return None if path == "/setup" else redirect("/setup")
     if path == "/setup":
         return redirect("/")
-    if role and (not user or (user["role"] in ADMIN_ROLES) != (role in ADMIN_ROLES)):
-        token = request.query_params.get("t", "")
-        if path == "/attendance" and re.fullmatch("[0-9]{6}", token):
-            path += "?t=" + token
-        if role in ADMIN_ROLES and (branch_id := requested_branch(request)):
+    if role in ADMIN_ROLES and (not user or user["role"] not in ADMIN_ROLES):
+        if branch_id := requested_branch(request):
             path += "?branch=" + str(branch_id)
-        login = "/admin/login" if role in ADMIN_ROLES else "/login"
-        target = login + "?next=" + quote(path, safe="")
+        target = "/admin/login?next=" + quote(path, safe="")
         if request.headers.get("hx-request") == "true" or request.headers.get("x-dashboard") == "1":
             return reply({"error": "Please sign in again."}, 401, **{"HX-Redirect": target})
         return redirect(target)
@@ -146,6 +142,8 @@ async def authorize(request, conn, role, page):
     if page and (response := await page_redirect(request, conn, user, role)) is not None:
         return user, response
     if role and not user:
+        if role == "EMPLOYEE":
+            raise Problem(401, "Scan the counter QR and sign in again.")
         raise Problem(401, "Please sign in again.")
     if role and user["role"] != role and not (role == "ADMIN" and user["role"] == "SUPER_ADMIN"):
         raise Problem(403, "Access denied.")

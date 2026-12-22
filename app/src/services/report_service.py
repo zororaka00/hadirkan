@@ -31,8 +31,9 @@ async def monthly(conn, user, month):
         WINDOW seq AS (PARTITION BY user_id ORDER BY recorded_at,id)
     )
     SELECT u.name,u.phone,CASE WHEN u.is_active THEN 'Active' ELSE 'Inactive' END AS status,
-        count(a.user_id) FILTER (WHERE a.next_type IS DISTINCT FROM 'CHECK_OUT'
-            OR a.checkout-a.recorded_at>interval '16 hours') AS incomplete_shifts,
+        count(a.user_id) FILTER (WHERE a.recorded_at+interval '16 hours'<now()
+            AND (a.next_type IS DISTINCT FROM 'CHECK_OUT'
+              OR a.checkout-a.recorded_at>interval '16 hours')) AS incomplete_shifts,
         count(distinct (a.recorded_at AT TIME ZONE %s)::date) AS attendance_days,
         count(*) FILTER (WHERE a.is_late) AS late_count,coalesce(sum(a.late_minutes),0) AS late_minutes,
         round(coalesce(sum(EXTRACT(EPOCH FROM a.checkout-a.recorded_at))

@@ -1,10 +1,29 @@
 'use strict';
 const find = selector => document.querySelector(selector);
 const loginPage = ['/login', '/admin/login'].includes(location.pathname);
-const pendingDestination = loginPage ? new URLSearchParams(location.search).get('next') || '' : '';
+const pendingDestination = location.pathname === '/admin/login' ? new URLSearchParams(location.search).get('next') || '' : '';
 if (loginPage) history.replaceState(null, '', location.pathname);
+function serverClock(now) {
+  const offset = Date.parse(now) - Date.now();
+  return () => Date.now() + offset;
+}
+const loginExpiry = find('#login-expiry');
+if (loginExpiry) {
+  const now = serverClock(loginExpiry.dataset.now);
+  function showExpiry() {
+    const seconds = Math.ceil((Date.parse(loginExpiry.dataset.expires) - now()) / 1000);
+    if (seconds <= 0) {
+      find('form').hidden = true;
+      loginExpiry.textContent = 'Scan expired. Scan the counter QR again to sign in.';
+      return;
+    }
+    loginExpiry.textContent = 'QR scan expires in ' + seconds + 's. Sign in and take your selfie.';
+    setTimeout(showExpiry, 1000);
+  }
+  showExpiry();
+}
 window.addEventListener('pageshow', event => {
-  if (event.persisted && location.pathname.startsWith('/admin/')) location.reload();
+  if (event.persisted && (loginPage || location.pathname.startsWith('/admin/'))) location.reload();
 });
 
 const FLASH_KEY = 'hadirkan_toast';
@@ -216,7 +235,7 @@ async function send(url, method = 'POST', data = {}) {
   }, readJSON);
 }
 
-async function finishSignIn(role) {
+async function finishSignIn(role, scan) {
   const admin = location.pathname === '/admin/login' || location.pathname === '/setup';
   const session = await requestWithTimeout('/api/auth/session', {
     credentials: 'same-origin', cache: 'no-store', redirect: 'error'
@@ -226,11 +245,13 @@ async function finishSignIn(role) {
     notice('Your browser rejected the session cookie. Open the site over HTTPS or http://localhost.', 'error');
     return;
   }
-  const allowed = admin ? /^\/admin\/(dashboard|branches|admins|devices|reports|employees|settings|account|audit|history)(?:\?branch=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/ :
-    /^\/attendance(?:\?t=[0-9]{6})?$/;
+  if (!admin) {
+    location.replace(/^[a-f0-9]{32}$/.test(scan) ? '/attendance?scan=' + scan : '/');
+    return;
+  }
+  const allowed = /^\/admin\/(dashboard|branches|admins|devices|reports|employees|settings|account|audit|history)(?:\?branch=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/;
   const ownerOnly = /^\/admin\/(admins|audit)/.test(pendingDestination) && role !== 'SUPER_ADMIN';
-  location.replace(!ownerOnly && allowed.test(pendingDestination) ? pendingDestination :
-    admin ? '/admin/dashboard' : '/attendance');
+  location.replace(!ownerOnly && allowed.test(pendingDestination) ? pendingDestination : '/admin/dashboard');
 }
 
 function toggleSecret(button) {
@@ -269,7 +290,7 @@ document.addEventListener('submit', async event => {
       form.hidden = true;
       find('#setup-complete').hidden = false;
     }
-    await finishSignIn(result.role);
+    await finishSignIn(result.role, data.scan);
   } catch (error) {
     notice(error.message, 'error');
   } finally {
@@ -287,7 +308,7 @@ document.addEventListener('click', async event => {
   if ('logout' in opt) {
     try {
       await send('/api/auth/logout');
-      location.replace(location.pathname.startsWith('/admin/') ? '/admin/login' : '/login');
+      location.replace(location.pathname.startsWith('/admin/') ? '/admin/login' : '/');
     } catch (error) { notice(error.message, 'error'); }
   }
 });

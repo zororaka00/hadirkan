@@ -21,7 +21,8 @@ async def heartbeat(request, conn, user, data):
     async with conn.transaction():
         device = await one(
             conn,
-            "SELECT d.* FROM devices d JOIN organizations o ON d.organization_id=o.id WHERE device_code=%s AND d.is_active AND o.archived_at IS NULL FOR UPDATE OF d FOR SHARE OF o",
+            """SELECT d.*,o.slug AS branch_code FROM devices d JOIN organizations o ON d.organization_id=o.id
+            WHERE device_code=%s AND d.is_active AND o.archived_at IS NULL FOR UPDATE OF d FOR SHARE OF o""",
             (code,),
         )
         if (
@@ -39,4 +40,4 @@ async def heartbeat(request, conn, user, data):
             "UPDATE devices SET last_seen_at=now(),local_ip=%s,heartbeat_epoch=%s WHERE id=%s",
             (ip, stamp, device["id"]),
         )
-    return reply({"ok": True})
+    return reply({"ok": True}, **{"X-Hadirkan-Branch": device["branch_code"]})

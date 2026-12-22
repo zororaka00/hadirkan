@@ -1,21 +1,23 @@
 from collections import Counter
-from datetime import UTC, datetime
-from functools import lru_cache
+from datetime import UTC, datetime, timedelta
+from functools import lru_cache, wraps
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, available_timezones
 
-from robyn import SubRouter
+from robyn import Response, SubRouter
 from robyn.templating import JinjaTemplate
 
 from config import settings
 from db import many, one
 from routers.api_admin import listing
-from security.auth import ADMIN_ROLES
-from security.dependencies import endpoint, redirect
+from security.auth import ADMIN_ROLES, EMPLOYEE_SESSION_MINUTES
+from security.dependencies import Problem, endpoint, redirect
+from security.scans import RESCAN, exchange, require_scan, same_branch
+from security.totp import token_for_window
 from services.admin_service import accounts
-from services.attendance_service import history, next_action
+from services.attendance_service import active_check_in, history, shift_info
 from services.branch_service import branches
 from services.history_service import search
 from services.report_service import month_for, monthly
@@ -32,6 +34,7 @@ def asset(path):
 
 
 templates.env.globals["asset"] = asset
+templates.env.globals["employee_session_minutes"] = EMPLOYEE_SESSION_MINUTES
 render = templates.render_template
 PAGE_TITLES = {
     "history": "Attendance History",
@@ -50,9 +53,9 @@ PAGE_TITLES = {
 @router.get("/")
 @endpoint(page=True)
 async def home(request, conn, user, data):
-    if user:
-        return redirect("/admin/dashboard" if user["role"] in ADMIN_ROLES else "/attendance")
-    return redirect("/login")
+    if user and user["role"] in ADMIN_ROLES:
+        return redirect("/admin/dashboard")
+    return render("auth/scan.html", title="Scan at the counter")
 
 
 @router.get("/setup")
@@ -66,12 +69,45 @@ async def setup(request, conn, user, data):
     )
 
 
+def counter_page(handler):
+    @endpoint(page=True)
+    @wraps(handler)
+    async def guarded(request, conn, user, data):
+        try:
+            return await handler(request, conn, user, data)
+        except Problem as exc:
+            if exc.status != 403:
+                raise
+            html = templates.env.get_template("auth/scan.html").render(
+                title="Scan required", denied=True
+            )
+            return Response(403, {"Content-Type": "text/html; charset=utf-8"}, html)
+
+    return guarded
+
+
+@router.get("/scan")
+@counter_page
+async def scan(request, conn, user, data):
+    return await exchange(conn, request.query_params, user)
+
+
 @router.get("/login")
-@endpoint(page=True)
+@counter_page
 async def login(request, conn, user, data):
-    if user and user["role"] == "EMPLOYEE":
-        return redirect("/attendance")
-    return render("auth/login.html", title="Employee Login")
+    ticket = await require_scan(conn, request, request.query_params.get("scan", ""))
+    if ticket["employee_id"]:
+        if same_branch(user, ticket) and user["id"] == ticket["employee_id"]:
+            return redirect("/attendance?scan=" + ticket["nonce"])
+        raise Problem(403, RESCAN)
+    branch = {k: ticket[k] for k in ("name", "slug", "nonce")}
+    return render(
+        "auth/login.html",
+        title="Employee Login",
+        branch=branch,
+        expires=ticket["expires_at"].isoformat(),
+        now=datetime.now(UTC).isoformat(),
+    )
 
 
 @router.get("/admin/login")
@@ -83,13 +119,34 @@ async def admin_login(request, conn, user, data):
 
 
 @router.get("/attendance")
-@endpoint("EMPLOYEE", page=True)
+@counter_page
 async def attendance(request, conn, user, data):
+    ticket = await require_scan(conn, request, request.query_params.get("scan", ""))
+    if not ticket["employee_id"]:
+        return redirect("/login?scan=" + ticket["nonce"])
+    if not same_branch(user, ticket) or user["id"] != ticket["employee_id"]:
+        raise Problem(403, RESCAN)
+    now = datetime.now(UTC)
+    active = await active_check_in(conn, user["id"], now)
+    opened = await one(
+        conn,
+        """UPDATE counter_scans SET opened=true,expected_check_in=%s
+        WHERE nonce=%s AND employee_id=%s AND NOT opened AND expires_at>clock_timestamp() RETURNING nonce""",
+        (active["id"] if active else None, ticket["nonce"], user["id"]),
+    )
+    if not opened:
+        raise Problem(403, RESCAN)
     return render(
         "employee/attendance.html",
         user=user,
         title="Attendance",
-        action=await next_action(conn, user["id"], datetime.now(UTC)),
+        action="CHECK_OUT" if active else "CHECK_IN",
+        scan=ticket["nonce"],
+        token=token_for_window(ticket["secret_key"], ticket["token_window"]),
+        expires=ticket["expires_at"].isoformat(),
+        now=now.isoformat(),
+        shift=shift_info(active["recorded_at"], active, user["timezone"]) if active else None,
+        check_in=active["id"] if active else None,
         rows=(await history(conn, user))[:10],
     )
 
@@ -107,6 +164,7 @@ async def admin(request, conn, user, data):
         context["employees"] = await listing(conn, org, "employees")
     if page == "dashboard":
         today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        context["since_yesterday"] = (today - timedelta(days=1)).date().isoformat()
         context["metrics"] = await one(
             conn,
             """SELECT count(*) FILTER(WHERE type='CHECK_IN') AS arrivals,

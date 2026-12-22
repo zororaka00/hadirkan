@@ -27,7 +27,7 @@
 </div>
 {% if branches|length > 1 %}
 <label class="branch-picker">Switch Branch
-<select data-branch-picker autocomplete="off" title="{{ user.shop }} · {{ user.slug }}">
+<select data-branch-picker autocomplete="off" title="{{ user.branch_name }} · {{ user.slug }}">
 {% for branch in branches %}
 <option value="{{ branch.id }}"{% if branch.id == user.organization_id %} selected{% endif %}>{{ branch.label }}</option>
 {% endfor %}
@@ -63,15 +63,19 @@
 </aside>
 <main class="desk" id="content" tabindex="-1">
 <header class="head">
-<div class="page-heading"><p class="eyebrow">{% if page == 'admins' %}All Branches{% else %}{{ user.shop }}{% if branches|length > 1 %} · <span>{{ user.slug }}</span>{% endif %}{% endif %}</p><h1>{{ title }}</h1></div>
+<div class="page-heading"><p class="eyebrow">{% if page == 'admins' %}All Branches{% else %}{{ user.branch_name }}{% if branches|length > 1 %} · <span>{{ user.slug }}</span>{% endif %}{% endif %}</p><h1>{{ title }}</h1></div>
 {% block tools %}<span class="sub">{{ now.strftime('%a, %d %b %Y') }}</span>{% endblock %}
 </header>
 {% block content %}{% endblock %}
 </main></div>
-<dialog id="credentials" data-lock-backdrop>
+<dialog id="credentials" data-branch-code="{{ user.slug }}" data-lock-backdrop>
 <div class="dialog-head"><h2>Connect Counter</h2></div>
-<p class="sub mb-4">Save this secret now. It will only appear once.</p>
+<p class="login-branch mb-4"><small>Counter branch</small><strong>{{ user.branch_name }}</strong>{{ user.slug }}</p>
+<p class="sub mb-4">Paste this setup into the ESP32 Wi-Fi form. It includes the secret key and will only appear once. Keep it private.</p>
 <div class="dialog-stack">
+<label>Server and device credentials
+<span class="copy-field"><input readonly type="password" name="setup_bundle"><button type="button" class="copy-btn primary" data-copy-field="setup_bundle" data-copy-label="Setup">Copy Setup</button></span>
+</label>
 <label>Device Code
 <span class="copy-field"><input readonly name="device_code"><button type="button" class="copy-btn" data-copy-field="device_code" data-copy-label="Device code">Copy</button></span>
 </label>

@@ -26,12 +26,12 @@ async def stop():
         client = None
 
 
-def caption(kind, shop, employee, when, device, late):
+def caption(kind, branch_name, employee, when, device, late):
     status = f"Late by {late} minutes" if late else "On time"
     if kind == "CHECK_OUT":
         status = "Shift closed"
     return (
-        f"✅ <b>{kind.replace('_', ' ').title()} | {escape(shop)}</b>\n"
+        f"✅ <b>{kind.replace('_', ' ').title()} | {escape(branch_name)}</b>\n"
         f"👤 {escape(employee)}\n🕒 {when:%H:%M (%b %d, %Y)}\n"
         f"📍 {escape(device)}\n{status}"
     )

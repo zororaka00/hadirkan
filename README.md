@@ -13,7 +13,7 @@
 
 **Open-source attendance for small teams, designed for a five-second check-in.**
 
-Run one 30-pin ESP32 DevKit V1 at the counter. Staff use their phone browser on the existing shop Wi-Fi. There is no mobile app, no extra sensor, no Wi-Fi switching and no GPS tracking. Selfies stay on a local drive or in a private S3-compatible bucket. Telegram Bot API alerts, with or without a photo, are optional and free.
+Run one 30-pin ESP32 DevKit V1 at the counter. Staff use their phone browser on their workplace Wi-Fi. There is no mobile app, no extra sensor, no Wi-Fi switching and no GPS tracking. Selfies stay on a local drive or in a private S3-compatible bucket. Telegram Bot API alerts, with or without a photo, are optional and free.
 
 ## Contents
 
@@ -34,16 +34,19 @@ Run one 30-pin ESP32 DevKit V1 at the counter. Staff use their phone browser on 
 
 ## How it works
 
-GPS-only time clocks accept location data from a phone, and a fake GPS app can change that data. Hadirkan instead asks for a short-lived code issued by a device on the shop network, plus a fresh front-camera selfie. The camera page targets Android Chrome and iOS Safari.
+GPS-only time clocks accept location data from a phone, and a fake GPS app can change that data. Hadirkan instead asks for a short-lived signed link issued by a device on the workplace network, plus a fresh front-camera selfie. The camera page targets Android Chrome and iOS Safari.
 
-1. Scan a printed QR sticker, or open a saved counter shortcut, on the shop Wi-Fi.
-2. The board redirects the phone to the HTTPS app with a six-digit code. The code changes every 30 seconds. On the first visit, sign in and allow camera access.
-3. Tap **Clock In Now** or **Clock Out Now**. The browser adds a visible timestamp and the shop name, compresses the selfie and submits it. Look for the green receipt.
+1. Scan a printed QR sticker, or open a saved counter shortcut, on the workplace Wi-Fi.
+2. The board redirects the phone to the HTTPS app with a single-use link. The server verifies the counter and displays its branch. On the first visit, enter your phone number and PIN and allow camera access. Your session lasts **30 minutes from sign-in**. During that time a fresh scan in the same branch opens the camera without another PIN. Scans and attendance submissions never extend the session.
+3. Tap **Clock In Now** or **Clock Out Now**. The browser adds a visible timestamp and the branch name, compresses the selfie and submits it. Look for the green receipt.
+4. After clock in, the screen shows separate countdowns for your session and your shift. The app shows the scheduled end in branch time, plus the latest clock out 16 hours after clock in. Without a schedule or after the scheduled end, the countdown uses the 16-hour deadline. Always scan again to clock out, including for early departures. When your session ends, the camera closes and your activity disappears. Your shift stays open. Scan again and enter your phone number and PIN to continue.
+
+Opening the website directly shows scan instructions. Direct requests to `/login` and `/attendance` return 403 even with an active employee session. A scan lasts about 30 to 60 seconds. If it expires or you refresh the page, reopen the local counter address or scan the sticker again.
 
 ```mermaid
 flowchart LR
-  LAN[Shop Wi-Fi] --> ESP[ESP32 at a fixed LAN address]
-  ESP -->|HTTP 302 with rotating code| Phone[Employee phone]
+  LAN[Workplace Wi-Fi] --> ESP[ESP32 at a fixed LAN address]
+  ESP -->|HTTP 302 with signed link| Phone[Employee phone]
   Phone -->|HTTPS and one-tap selfie| App[Hadirkan server]
   App --> DB[(PostgreSQL)]
   App --> Files[Local folder or private S3]
@@ -52,11 +55,11 @@ flowchart LR
 ```
 
 > [!NOTE]
-> The 5–7 second goal assumes an active session, camera permission and a responsive network. Measure it on your own phones and router. The LAN check discourages GPS spoofing, but a relayed code, remote network access or a modified client can still defeat it. A selfie helps with review. It does not prove liveness.
+> The 5–7 second goal assumes an active session, camera permission and a responsive network. Measure it on your own phones and router. The LAN check discourages GPS spoofing, but a relayed unused link, remote network access or a modified client can still defeat it. A selfie helps with review. It does not prove liveness.
 
 ## Features
 
-- Rotating six-digit presence code from an ESP32 on your LAN.
+- Counter-only employee entry with automatic branch selection and a clock out countdown.
 - One-tap clock in and out with a timestamped selfie.
 - A Super Admin manages all their branches and can assign each admin one or more workspaces. Each branch has a separate time zone, staff roster and shift schedule.
 - Branch dashboard, searchable attendance history, manual clock out with a reason, and monthly Excel and CSV reports.
@@ -70,7 +73,7 @@ flowchart LR
 | --- | --- |
 | Server | Linux host or VPS with Docker and Compose v2, a public HTTPS domain and an accurate clock |
 | Database | PostgreSQL 16 (bundled in `docker-compose.yml` for the default setup) |
-| Counter | 30-pin ESP32 DevKit V1 with a USB cable, on the shop Wi-Fi at a fixed LAN address |
+| Counter | 30-pin ESP32 DevKit V1 with a USB cable, on the workplace Wi-Fi at a fixed LAN address |
 | Tools | Python 3 (for the setup script) and Make (optional) |
 | Staff | A phone with Android Chrome or iOS Safari and a front camera |
 
@@ -96,7 +99,7 @@ make migrate-up
 
 1. Open <http://localhost:8080>. A new installation redirects to `/setup`. If you set a different `APP_PORT` in the root `.env`, use that port in both the browser and `PUBLIC_ORIGIN` in `app/.env`.
 2. Enter your main branch name, a unique branch code, your name, email and password twice (at least 12 characters). Choose your time zone. The default is `Asia/Jakarta`. Enter the setup token if configured.
-3. Select **Create Workspace** to enter the dashboard as Super Admin. Setup closes once an administrator exists. Both admin roles use `/admin/login` and employees use `/login` on later visits.
+3. Select **Create Workspace** to enter the dashboard as Super Admin. Setup closes once an administrator exists. Both admin roles use `/admin/login`. Employees start at their branch counter.
 
 For optional demo data or command-line provisioning, see [CLI alternatives](docs/DEPLOY_SELFHOST.md#cli-alternatives).
 
@@ -131,17 +134,17 @@ Follow the full [self-hosting guide](docs/DEPLOY_SELFHOST.md). In short:
 
    Do not log query strings, which contain short-lived codes, or request bodies, which contain photos.
 7. **Open the HTTPS site.** Complete `/setup` with the owner details. Confirm you can sign out and return through `/admin/login`.
-8. **Verify employee sign-in** at `/login` from a phone before you print any stickers.
+8. **Verify employee sign-in** from a phone by opening the configured ESP32's private address on the workplace Wi-Fi before printing stickers.
 
 To upgrade, pull the latest code, run `docker compose up -d --build`, then `make migrate-up`. Back up the database and `app/.env` first.
 
 ## First-time setup in the dashboard
 
 1. Open **Setting** to choose the time zone and shifts. To use Telegram, create a bot with [BotFather](https://t.me/BotFather), save the bot token and chat ID and send a test.
-2. Open **Employee** to add staff, assign shifts and give each person the branch code and a private PIN.
-3. In **Device**, add a counter and save the one-time key. Flash the board with [PlatformIO](firmware/README.md) or the [browser installer](docs/DEPLOY_SELFHOST.md#browser-installer), then configure it. When the correct LAN IP appears, use **Print QR**.
-4. Open **History** to review up to 366 days of attendance in the branch time zone. Filter by employee, counter or status. Select a photo to inspect it. **Incomplete** includes shifts in progress.
-5. If an employee forgot to clock out, verify their end time first. Select **Add Clock Out**, enter the branch local date and time and record the reason. Both admin roles can add a missing clock out in an assigned branch. The entry identifies the admin and has no selfie. The end must be after the start, within 16 hours, before the next shift and no later than now.
+2. Open **Employee** to add staff, assign shifts and give each person a private PIN.
+3. Choose the branch. In **Device**, add a counter and select **Copy Setup** in **Connect Counter**. The copied value includes the one-time secret. Keep it private. Flash the board with [PlatformIO](firmware/README.md) or the [browser installer](docs/DEPLOY_SELFHOST.md#browser-installer), then enter the Wi-Fi settings and use **Paste setup**. When the correct LAN IP appears, use **Print QR**.
+4. Open **History** to review up to 366 days of attendance in the branch time zone. Filter by employee, counter or status. Select a photo to inspect it. Open shifts show **In Progress**. A missing clock out becomes **Incomplete** after 16 hours.
+5. For early departures, use **Overview → Help Clock Out**. Verify the existing check-in, selfie and actual leaving time, then select **Help Clock Out** on that row. Use server time for an employee leaving now or enter the actual branch-local date and time. Record the reason. For an older **Incomplete** entry use **History → Add Clock Out**. Both admin roles can add a missing clock out in an assigned branch. The entry identifies the admin and has no selfie. The end must be after the start, within 16 hours, before the next shift and no later than now.
 6. In **Report**, choose a month and check the incomplete count before exporting Excel or CSV. Only completed pairs contribute to work hours. Overnight work belongs to the month of the clock in.
 
 ## Manage multiple branches
@@ -150,7 +153,7 @@ One workspace represents one branch. Your original workspace is the main branch.
 
 1. As Super Admin, open **Branch** and choose **Add Branch**.
 2. Enter the name, a unique branch code and the local time zone. Choose **Create Branch**. The new workspace opens immediately.
-3. Set up that branch's shifts, employees, counters and optional Telegram alerts. New branches start empty. Employees sign in with their branch code, phone and PIN.
+3. Set up that branch's shifts, employees, counters and optional Telegram alerts. New branches start empty. Employees see the branch automatically when they scan its counter.
 4. Use **Switch Branch** to change branches on the current page, or open **Branch** to search, filter and edit. On a phone, open the menu in the upper left corner.
 
 Each tab can show a different branch. Check the name above the page title before saving. Excel and CSV downloads include the branch code in the filename and cover only the selected branch.
@@ -185,7 +188,7 @@ Settings live in `app/.env`. Copy [`app/.env.example`](app/.env.example) or gene
 | `STORAGE_DRIVER` | `local` or `s3`. |
 | `LOCAL_STORAGE_DIR` | Selfie folder for local storage. Docker mounts the host folder at `/data/selfies`. |
 | `S3_*` | Endpoint, bucket, key prefix, credentials and serve mode for S3 storage. |
-| `EMPLOYEE_SESSION_DAYS`, `ADMIN_SESSION_DAYS` | Session lifetimes. |
+| `ADMIN_SESSION_DAYS` | Admin session lifetime in days. Employee sessions always last up to 30 minutes. |
 | `TRUSTED_PROXIES` | Space separated proxy addresses or CIDRs. Empty by default. [Configure the proxy](docs/DEPLOY_SELFHOST.md#proxy-and-readiness) to overwrite X-Real-IP. |
 | `SELFIE_RETENTION_DAYS` | Defaults to 0 (off). [Preview the impact](docs/DEPLOY_SELFHOST.md#photo-retention) before enabling automatic deletion. |
 

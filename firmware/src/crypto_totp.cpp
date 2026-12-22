@@ -46,6 +46,14 @@ bool signHeartbeat(const char *secret, const char *payload, char signature[65]) 
   return true;
 }
 
+bool signScan(const char *secret, const char *code, uint32_t epoch, const char *nonce, char signature[65]) {
+  char token[7], payload[144];
+  if (!totp(secret, epoch, token)) return false;
+  int size = snprintf(payload, sizeof(payload), "scan-v1\n%s\n%lu\n%s\n%s",
+                      code, (unsigned long)(epoch / 30), nonce, token);
+  return size > 0 && size < (int)sizeof(payload) && signHeartbeat(secret, payload, signature);
+}
+
 bool selfTest() {
   const char key[] = "12345678901234567890123456789012";
   const struct { uint64_t epoch; const char *expected; } vectors[] = {
@@ -56,6 +64,8 @@ bool selfTest() {
   for (auto v : vectors)
     if (!totp(key, v.epoch, actual) || strcmp(v.expected, actual) != 0) return false;
   char signature[65];
-  return signHeartbeat(key, "TEST-01\n192.168.1.250\n2000000000", signature) &&
+  return signScan(key, "TEST-01", 2000000000, "0123456789abcdef0123456789abcdef", signature) &&
+         strcmp(signature, "9796dc4e0accc6a406e450161cf4d613fa4f416b3f1911250533d55fe94dd7f1") == 0 &&
+         signHeartbeat(key, "TEST-01\n192.168.1.250\n2000000000", signature) &&
          strcmp(signature, "347390cf53fd61f7a7fe5f1527741226784daddd905591da6905ea28d95b5fd2") == 0;
 }

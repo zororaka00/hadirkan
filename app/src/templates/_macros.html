@@ -22,9 +22,9 @@
 {%- endmacro %}
 
 {% macro branch_fields(zones, timezone, name='', slug='') -%}
-<label>Branch Name<input name="name" value="{{ name }}" maxlength="150" placeholder="Main Street Cafe" required></label>
-<label>Branch Code<input name="slug" value="{{ slug }}" placeholder="maincafe" autocapitalize="none" spellcheck="false" pattern="[a-z0-9\-]{1,100}" maxlength="100" title="Use lowercase letters, digits or hyphens." required>
-<small>Employees use this unique code to sign in.</small></label>
+<label>Branch Name<input name="name" value="{{ name }}" maxlength="150" placeholder="Main Street Branch" required></label>
+<label>Branch Code<input name="slug" value="{{ slug }}" placeholder="main-street" autocapitalize="none" spellcheck="false" pattern="[a-z0-9\-]{1,100}" maxlength="100" title="Use lowercase letters, digits or hyphens." required>
+<small>Employees see this code automatically when they scan a counter in this branch.</small></label>
 <label>Time Zone<select name="timezone" required>
 {% for zone in zones %}<option value="{{ zone }}"{% if zone == timezone %} selected{% endif %}>{{ zone }}</option>{% endfor %}
 </select></label>

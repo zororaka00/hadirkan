@@ -12,6 +12,7 @@ import db
 from config import settings
 from db import many, one
 from security.dependencies import Problem
+from security.scans import require_scan
 from security.totp import verify
 from services.storage_service import backend
 from services.telegram_service import caption, notify
@@ -44,14 +45,29 @@ def lateness(local, shift):
     return diff if diff > shift["late_tolerance_min"] else 0
 
 
-async def next_action(conn, user_id, now):
+def shift_info(start, shift, timezone):
+    zone = ZoneInfo(timezone)
+    local = start.astimezone(zone)
+    limit = start.astimezone(UTC) + timedelta(hours=16)
+    end = shift["end_time"]
+    scheduled = None
+    if end and end != shift["start_time"]:
+        day = local.date()
+        if end < shift["start_time"] and local.time() > end:
+            day += timedelta(days=1)
+        scheduled = datetime.combine(day, end, zone).isoformat()
+    return {"scheduled": scheduled, "deadline": limit.isoformat()}
+
+
+async def active_check_in(conn, user_id, now):
     last = await one(
         conn,
-        """SELECT type FROM attendances WHERE user_id=%s
-        AND recorded_at >= %s ORDER BY recorded_at DESC LIMIT 1""",
+        """SELECT a.id,a.type,a.recorded_at,s.start_time,s.end_time FROM attendances a
+        JOIN users u ON u.id=a.user_id LEFT JOIN shifts s ON s.id=u.shift_id
+        WHERE a.user_id=%s AND recorded_at >= %s ORDER BY recorded_at DESC,a.id DESC LIMIT 1""",
         (user_id, now - timedelta(hours=16)),
     )
-    return "CHECK_OUT" if last and last["type"] == "CHECK_IN" else "CHECK_IN"
+    return last if last and last["type"] == "CHECK_IN" else None
 
 
 async def history(conn, user):
@@ -65,9 +81,12 @@ async def history(conn, user):
     )
 
 
-async def submit(user, token, encoded, agent):
+async def submit(user, token, encoded, request, nonce):
     # Charge attempts outside the attendance transaction, including invalid codes.
     async with db.pool.connection() as conn:
+        scan = await require_scan(conn, request, nonce, employee=user)
+        if scan["submitted"]:
+            raise Problem(409, "Scan already used. Scan the QR sticker again.")
         allowed = await one(
             conn,
             """INSERT INTO submission_limits AS l(user_id,minute,attempts)
@@ -94,7 +113,11 @@ async def submit(user, token, encoded, agent):
             for d in devices
             if (w := verify(d["secret_key"], token, int(now.timestamp()))) is not None
         ]
-        if len(matches) != 1:
+        if (
+            len(matches) != 1
+            or matches[0][0]["id"] != scan["device_id"]
+            or matches[0][1] != scan["token_window"]
+        ):
             raise Problem(400, "Invalid or expired code. Scan the QR sticker again.")
         candidate, window = matches[0]
         if await one(
@@ -127,7 +150,7 @@ async def submit(user, token, encoded, agent):
                 conn,
                 """SELECT id,name FROM devices WHERE id=%s AND organization_id=%s
                 AND is_active AND secret_key=%s FOR SHARE""",
-                (candidate["id"], org_id, candidate["secret_key"]),
+                (candidate["id"], org_id, scan["secret_key"]),
             )
             if not device:
                 raise Problem(409, "Counter changed. Scan again.")
@@ -136,9 +159,22 @@ async def submit(user, token, encoded, agent):
                 "SELECT FROM attendances WHERE user_id=%s AND recorded_at>=%s",
                 (user["id"], now),
             ):
-                raise Problem(409, "Attendance changed. Refresh and try again.")
+                raise Problem(409, "Attendance changed. Scan the QR sticker again.")
             local = now.astimezone(ZoneInfo(org["timezone"]))
-            kind = await next_action(conn, user["id"], now)
+            active = await active_check_in(conn, user["id"], now)
+            if (active["id"] if active else None) != scan["expected_check_in"]:
+                raise Problem(409, "Shift changed. Check your attendance and scan again.")
+            # Uploading the selfie or waiting for a lock can outlast the login.
+            if datetime.now(UTC) >= user["session_expires_at"]:
+                raise Problem(401, "Your session ended. Scan the counter QR and sign in again.")
+            if not await one(
+                conn,
+                """UPDATE counter_scans SET submitted=true WHERE nonce=%s
+                AND employee_id=%s AND NOT submitted AND expires_at>clock_timestamp() RETURNING nonce""",
+                (nonce, user["id"]),
+            ):
+                raise Problem(409, "Scan expired or already used. Scan the QR sticker again.")
+            kind = "CHECK_OUT" if active else "CHECK_IN"
             late = lateness(local, shift) if kind == "CHECK_IN" else 0
             row = await one(
                 conn,
@@ -158,7 +194,7 @@ async def submit(user, token, encoded, agent):
                     key,
                     mime,
                     window,
-                    agent[:512],
+                    (request.headers.get("user-agent") or "")[:512],
                 ),
             )
             if not row:
@@ -182,6 +218,8 @@ async def submit(user, token, encoded, agent):
         "id": row["id"],
         "type": kind,
         "recorded_at": local.isoformat(),
+        "server_now": datetime.now(UTC).isoformat(),
+        "shift": shift_info(now, shift, org["timezone"]) if kind == "CHECK_IN" else None,
         "late_minutes": late,
         "device": device["name"],
     }

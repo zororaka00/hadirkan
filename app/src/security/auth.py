@@ -15,6 +15,8 @@ dummy = hasher.hash("invalid-account")
 limit = asyncio.Semaphore(4)
 COOKIE = "__Host-hadirkan"
 ADMIN_ROLES = {"ADMIN", "SUPER_ADMIN"}
+EMPLOYEE_SESSION_MINUTES = 30
+EMPLOYEE_SESSION_SECONDS = EMPLOYEE_SESSION_MINUTES * 60
 
 
 def session_cookie(user=None):
@@ -23,8 +25,10 @@ def session_cookie(user=None):
     if user:
         cfg = settings()
         age = (
-            cfg.admin_session_days if user["role"] in ADMIN_ROLES else cfg.employee_session_days
-        ) * 86400
+            cfg.admin_session_days * 86400
+            if user["role"] in ADMIN_ROLES
+            else EMPLOYEE_SESSION_SECONDS
+        )
         now = datetime.now(UTC)
         token = jwt.encode(
             {
@@ -50,13 +54,22 @@ async def current(request, conn):
         )
     except (KeyError, CookieError, jwt.InvalidTokenError):
         return None
-    return await one(
+    user = await one(
         conn,
         """SELECT u.id,u.name,u.email,u.role,u.organization_id,u.session_version,
-        o.name AS shop,o.slug,o.timezone,o.archived_at FROM users u JOIN organizations o ON u.organization_id=o.id
+        o.name AS branch_name,o.slug,o.timezone,o.archived_at FROM users u JOIN organizations o ON u.organization_id=o.id
         WHERE u.id=%s AND u.is_active AND u.session_version=%s AND (u.role!='EMPLOYEE' OR o.archived_at IS NULL)""",
         (claims["sub"], claims["v"]),
     )
+    if user and user["role"] == "EMPLOYEE":
+        # Older releases renewed multi-day cookies on attendance. Require a fresh login.
+        issued, expires = claims["iat"], claims["exp"]
+        if not isinstance(issued, int) or not isinstance(expires, int):
+            return None
+        if not 0 < expires - issued <= EMPLOYEE_SESSION_SECONDS:
+            return None
+        user["session_expires_at"] = datetime.fromtimestamp(expires, UTC)
+    return user
 
 
 async def password_matches(encoded, value):
@@ -82,8 +95,8 @@ async def login(data, admin):
         args = (data["email"],)
     else:
         query = """SELECT u.* FROM users u JOIN organizations o ON o.id=u.organization_id
-        WHERE u.role='EMPLOYEE' AND o.slug=%s AND o.archived_at IS NULL AND u.phone=%s AND u.is_active"""
-        args = (data["slug"], data["phone"])
+        WHERE u.role='EMPLOYEE' AND o.id=%s AND o.archived_at IS NULL AND u.phone=%s AND u.is_active"""
+        args = (data["organization_id"], data["phone"])
     async with db.pool.connection() as conn:
         user = await one(conn, query, args)
     if user and user["locked_until"] and user["locked_until"] > datetime.now(UTC):

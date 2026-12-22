@@ -48,6 +48,7 @@ function saveMessageFor(api, isEdit) {
   if (api.includes('/employees')) return isEdit ? 'Employee updated.' : 'Employee added.';
   if (api.includes('/devices')) return isEdit ? 'Device updated.' : 'Device added.';
   if (api.includes('/shifts')) return isEdit ? 'Shift updated.' : 'Shift added.';
+  if (api.endsWith('/checkout')) return 'Manual clock out saved.';
   if (api.includes('/settings')) return 'Settings saved.';
   return 'Changes saved.';
 }
@@ -76,6 +77,9 @@ async function copyFieldValue(button) {
 
 function credentials(data) {
   const dialog = find('#credentials');
+  dialog.querySelector('[name=setup_bundle]').value = [
+    location.origin, data.device_code, data.secret_key, dialog.dataset.branchCode
+  ].join('|');
   for (const key of ['device_code', 'secret_key']) {
     dialog.querySelector('[name=' + key + ']').value = data[key];
   }
@@ -445,6 +449,10 @@ document.addEventListener('submit', async event => {
     notice('Passwords do not match. Check both fields and try again.', 'error');
     return;
   }
+  if (form.dataset.api.endsWith('/checkout')) {
+    if (data.use_now) data.checkout = 'now';
+    delete data.use_now;
+  }
   if (!data.pin) delete data.pin;
   if (!data.telegram_bot_token) delete data.telegram_bot_token;
   const id = form.dataset.id;
@@ -556,6 +564,11 @@ document.addEventListener('click', async event => {
       form.reset();
       form.dataset.api = '/api/admin/history/' + opt.checkout + '/checkout';
       form.elements.checkout.min = opt.start;
+      const useNow = form.elements.use_now;
+      dialog.querySelector('[data-now-option]').hidden = opt.active !== 'yes';
+      useNow.checked = false;
+      form.elements.checkout.disabled = false;
+      useNow.onchange = () => { form.elements.checkout.disabled = useNow.checked; };
       dialog.querySelector('p').textContent = opt.summary;
       dialog.showModal();
       return;

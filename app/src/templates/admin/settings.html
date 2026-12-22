@@ -5,7 +5,7 @@
 <div class="space-y-5">
 <section class="panel"><div class="head-inline"><h3>Branch</h3><a href="/admin/branches?branch={{ user.organization_id }}">Branch Directory</a></div>
 <form method="post" data-api="/api/admin/settings" data-method="PATCH">
-{{ branch_fields(zones, user.timezone, user.shop, user.slug) }}
+{{ branch_fields(zones, user.timezone, user.branch_name, user.slug) }}
 <div class="form-actions"><button class="primary">Save Branch</button></div></form></section>
 <section class="panel"><div class="head-inline"><h3>Shift</h3><button type="button" data-open="shift">+ Add Shift</button></div>
 {% for s in shifts %}<div class="line shift-row"><div class="shift-info"><strong>{{ s.name }}</strong><small class="block">{{ s.start_time.strftime('%H:%M') }} to {{ s.end_time.strftime('%H:%M') }} · {{ s.late_tolerance_min }} min grace</small></div>

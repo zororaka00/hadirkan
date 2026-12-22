@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block body %}
+<main class="phone">
+  <header class="att-head">{{ logo() }}</header>
+  <section class="panel mt-5">
+    <p class="eyebrow">Employee attendance</p>
+    <h2>Scan at the counter</h2>
+    {% if denied %}<p role="status">This page requires a fresh scan. A saved link or a refresh cannot reopen it.</p>{% endif %}
+    <p class="my-3">Connect to your workplace Wi-Fi and scan the QR sticker to sign in, clock in or clock out.</p>
+    <p class="sub">Your branch is selected automatically. After {{ employee_session_minutes }} minutes, scan again and sign in with your phone number and PIN.</p>
+  </section>
+</main>
+{% endblock %}

@@ -95,6 +95,8 @@ dialog img {max-height:65vh;margin:12px auto}
 .clockart span {width:86%;aspect-ratio:1;border-radius:100%;background:#18483c;display:grid;place-items:center}
 .clockart span:after {content:'';display:block;width:54%;height:28%;border:solid var(--lime);border-width:0 0 8px 8px;transform:translateY(-4px) rotate(-45deg)}
 .entry h2 {font-size:2.35rem;margin-bottom:8px}
+.login-branch {display:grid;gap:2px;background:var(--soft);border-radius:12px;padding:12px 16px;overflow-wrap:anywhere;font-size:.9rem}
+.login-branch strong {font-size:1.1rem}
 .admin-intro {background:radial-gradient(ellipse at top right,#285e60,transparent 65%),#102f39}
 .admin-intro svg.overview {color:var(--lime);margin:32px 0}
 .entry .alternate {display:inline-block;margin-top:24px;font-size:.92rem}
@@ -113,13 +115,17 @@ dialog img {max-height:65vh;margin:12px auto}
 .att-hero {margin:24px 0 20px}
 .att-hero-top {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}
 .att-hero-top .eyebrow {margin-bottom:0}
-.manual-details {border-top:1px solid var(--line);padding-top:14px}
-.manual-details summary {cursor:pointer;font-weight:650;font-size:.92rem;color:var(--green)}
-.manual-form {display:flex;align-items:flex-end;gap:8px;margin-top:12px}
-.manual-input {flex:1;min-width:0}
-.manual-input span {display:block;font-size:.82rem;font-weight:650;color:#48635a}
-.manual-input input {height:42px;padding:0 12px;margin-top:5px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.16em;font-size:1rem}
-.manual-form button {height:42px;padding:0 18px;flex-shrink:0;white-space:nowrap}
+.session-info {margin-top:6px;font-size:.86rem;color:#47665f}
+#session-time {font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--ink)}
+#session-time[data-soon=true] {color:#934012}
+.shift {background:#123b34;color:white;border-radius:18px;padding:16px 20px;margin-bottom:16px;font-size:.9rem}
+.shift-top {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.shift .eyebrow,.shift svg {color:var(--lime);margin:0}
+#shift-time {font-size:1.85rem;line-height:1.25;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+#shift-limit,#shift-note {color:#d7ebe1}
+#shift-note {margin-top:8px}
+.shift[data-due=true] {background:#653b20}
+.shift[data-due=true] .eyebrow,.shift[data-due=true] svg {color:#ffe19b}
 .capture-actions {display:grid;gap:10px}
 .capture-actions #snap {margin-top:0}
 .preview {position:relative;background:#183932;border-radius:20px;overflow:hidden}

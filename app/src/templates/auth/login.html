@@ -6,15 +6,18 @@
 {{ logo() }}
 <div><div class="clockart" aria-hidden="true"><span></span></div>
 <h1>One tap.<br>Shift started.</h1>
-<p>Join the shop WiFi, scan the counter sticker, and take a quick selfie.</p></div>
+<p>Connect to your workplace Wi-Fi, scan the counter sticker, and take a quick selfie.</p></div>
 <small>Attendance without GPS tracking</small>
 </section>
 <section class="entry">
 <div class="w-full max-w-sm mx-auto auth-card">
 <p class="eyebrow">Employee Login</p>
-<h2>Welcome back</h2><p class="sub">Use the branch code and PIN your manager gave you.</p>
+<h2>Welcome back</h2>
+<p class="login-branch"><small>Counter branch</small><strong>{{ branch.name }}</strong>{{ branch.slug }}</p>
+<p class="sub mt-3">Your session lasts <strong>{{ employee_session_minutes }} minutes</strong> from sign-in. After that, scan the QR again and enter your phone number and PIN.</p>
+<p class="sub mt-3" id="login-expiry" data-expires="{{ expires }}" data-now="{{ now }}"></p>
 <form method="post" data-api="/api/auth/employee/login">
-<label>Branch Code<input name="slug" placeholder="maincafe" autocapitalize="none" maxlength="100" required></label>
+<input type="hidden" name="scan" value="{{ branch.nonce }}">
 <label>Phone Number<input type="tel" name="phone" placeholder="Your phone number" autocomplete="tel" required></label>
 <label>6 Digit PIN<span class="secret-field"><input type="password" inputmode="numeric" pattern="[0-9]{6}" name="pin" maxlength="6" autocomplete="current-password" placeholder="••••••" required>{{ secret_toggle('Show PIN') }}</span></label>
 <button class="primary">Sign In <span aria-hidden="true">→</span></button>

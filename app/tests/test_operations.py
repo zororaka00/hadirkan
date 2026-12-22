@@ -3,7 +3,6 @@
 import asyncio
 import base64
 import json
-import time
 from datetime import datetime
 from datetime import time as clock
 from io import BytesIO
@@ -14,13 +13,12 @@ from zoneinfo import ZoneInfo
 import pytest
 from openpyxl import load_workbook
 from PIL import Image
-from test_app import ADMIN, API, DEVICE_KEY, EMP, MANAGER, login
+from test_app import ADMIN, API, EMP, MANAGER, login
 
 import db
 from config import Settings, settings
 from scripts.reset_password import reset
 from security import auth, throttle
-from security.totp import token_for_window
 from services.attendance_service import lateness
 from services.retention import purge
 from services.storage_service import backend
@@ -153,7 +151,7 @@ def test_archive_and_restore(delegated):
         c.patch(admin_url, headers=owner, json_data={"branch_ids": [home, west]}).status_code == 404
     )
     assert c.get("/api/attendance/me", headers=staff).status_code == 401
-    assert c.post("/api/auth/employee/login", json_data=EMP).status_code == 401
+    assert c.post("/api/auth/employee/login", json_data=EMP).status_code == 403
     assert c.patch(url + west, headers=owner, json_data=close).status_code == 409
     assert "Restore" in c.get("/admin/branches", headers=owner).text
     assert c.patch(url + home, headers=owner, json_data={"archived": False}).ok
@@ -248,7 +246,7 @@ def test_history_pagination_and_assets(portal):
     for param in ({"page": "0"}, {"size": "9999"}, {"to": "2024-01-01"}, {"status": "bad"}):
         assert c.get(url, headers=admin, query_params={**filters, **param}).status_code == 400
     staff = login(c, {**EMP, "phone": " 55 5-01 00 "})
-    html = c.get("/attendance", headers=staff).text
+    html = staff.attendance.text
     assert "core.js?v=" in html and "camera.js?v=" in html
     assert all(key not in html for key in ("admin.js", "alpine.js", "htmx.js"))
     assert c.post(
@@ -265,7 +263,8 @@ def test_busy_pool_and_slow_upload(portal, monkeypatch):
     image = BytesIO()
     Image.new("RGB", (10, 10)).save(image, "JPEG")
     payload = {
-        "token": token_for_window(DEVICE_KEY, int(time.time()) // 30),
+        "token": staff.token,
+        "scan": staff.scan,
         "selfie_base64": base64.b64encode(image.getvalue()).decode(),
     }
 

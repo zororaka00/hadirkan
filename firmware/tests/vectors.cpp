@@ -3,6 +3,6 @@
 
 int main() {
   if (!selfTest()) return 1;
-  puts("All five token vectors passed");
+  puts("All token, scan and heartbeat vectors passed");
   return 0;
 }

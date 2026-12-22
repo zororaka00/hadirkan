@@ -15,13 +15,13 @@
 {% for d in devices %}<option value="{{ d.id }}" {% if f.device==d.id|string %}selected{% endif %}>{{ d.name }} · {{ d.device_code }}</option>{% endfor %}
 </select></label>
 <label>Status<select name="status">
-{% for value,label in [('','All'),('late','Late'),('ontime','On Time'),('incomplete','Incomplete'),('manual','Manual')] %}
+{% for value,label in [('','All'),('late','Late'),('ontime','On Time'),('in_progress','In Progress'),('incomplete','Incomplete'),('manual','Manual')] %}
 <option value="{{ value }}" {% if value==f.status %}selected{% endif %}>{{ label }}</option>{% endfor %}
 </select></label>
 <label>Per Page<select name="size">{% for n in [10,25,50,100] %}<option value="{{ n }}" {% if n==result.size %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
 <div class="action-cell"><button class="primary">Apply</button><a href="{{ branch_query }}" class="button">Reset</a></div>
 </form>
-<p class="sub mb-4">Select up to 366 days. Incomplete includes shifts still in progress.</p>
+<p class="sub mb-4">In Progress shows open shifts. After 16 hours they appear as Incomplete. Verify the check in and actual leaving time before helping someone clock out.</p>
 <div class="scroll table-wrap"><table class="data-table">
 <thead><tr><th>Employee</th><th>When</th><th>Attendance</th><th>Counter</th><th>Action</th></tr></thead>
 <tbody>
@@ -32,13 +32,13 @@
 <td data-label="When">{{ stamp }}</td>
 <td data-label="Attendance"><div class="history-detail">{{ r.type.replace('_',' ').title() }}
 {% if r.late_minutes %}<small>{{ r.late_minutes }} min late</small>{% endif %}
-{% if r.incomplete %}<span class="pill">Incomplete</span>{% endif %}
+{% if r.in_progress %}<span class="pill ok">In Progress</span>{% elif r.incomplete %}<span class="pill">Incomplete</span>{% endif %}
 {% if r.manual_entry %}<small>Manual · {{ r.author }}</small><small>{{ r.manual_reason }}</small>{% endif %}</div></td>
 <td data-label="Counter">{{ r.device }}</td>
 <td data-label="Action" class="cell-actions"><div class="action-cell">
 {% if r.has_photo %}<button type="button" data-photo="{{ r.id }}" data-photo-name="{{ r.name }}" data-photo-meta="{{ stamp }} · {{ r.device }}">Selfie</button>
 {% else %}<small>{{ 'Manual' if r.manual_entry else 'Photo expired' }}</small>{% endif %}
-{% if r.incomplete %}<button type="button" data-checkout="{{ r.id }}" data-summary="{{ r.name }} · {{ stamp }} · {{ user.timezone }}" data-start="{{ r.recorded_at.strftime('%Y-%m-%dT%H:%M') }}">Add Clock Out</button>{% endif %}
+{% if r.in_progress or r.incomplete %}<button type="button" data-checkout="{{ r.id }}" data-active="{{ 'yes' if r.in_progress else 'no' }}" data-summary="{{ r.name }} · {{ r.device }} · Checked in {{ stamp }} · {{ user.timezone }}" data-start="{{ r.recorded_at.strftime('%Y-%m-%dT%H:%M') }}">{{ 'Help Clock Out' if r.in_progress else 'Add Clock Out' }}</button>{% endif %}
 </div></td></tr>
 {% else %}<tr><td class="empty-cell" colspan="5">No matching attendance.</td></tr>{% endfor %}
 </tbody></table></div>
@@ -51,9 +51,10 @@
 <div class="dialog-head"><h2 id="correction-title">Add Clock Out</h2>{{ dialog_close() }}</div>
 <p class="sub"></p>
 <form method="post">
-<label>Clock Out<input type="datetime-local" name="checkout" required></label>
-<label>Reason<input name="reason" maxlength="500" required></label>
-<small>Use branch time within 16 hours of clock in. Your name and reason will be recorded. This entry cannot be edited.</small>
+<label class="check" data-now-option><input type="checkbox" name="use_now"> Clock out now using server time</label>
+<label>Actual leaving time ({{ user.timezone }})<input type="datetime-local" name="checkout" required></label>
+<label>Reason<input name="reason" maxlength="500" placeholder="Example: Early departure confirmed by supervisor" required></label>
+<small>Confirm the employee has left. Clock out must be within 16 hours of clock in. Your name and reason will be recorded. This entry cannot be edited.</small>
 <div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save Clock Out</button></div>
 </form></dialog>
 {% endblock %}
