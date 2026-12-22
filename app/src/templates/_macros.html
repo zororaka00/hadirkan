@@ -23,8 +23,8 @@
 
 {% macro branch_fields(zones, timezone, name='', slug='') -%}
 <label>Branch Name<input name="name" value="{{ name }}" maxlength="150" placeholder="Main Street Branch" required></label>
-<label>Branch Code<input name="slug" value="{{ slug }}" placeholder="main-street" autocapitalize="none" spellcheck="false" pattern="[a-z0-9\-]{1,100}" maxlength="100" title="Use lowercase letters, digits or hyphens." required>
-<small>Employees see this code automatically when they scan a counter in this branch.</small></label>
+<label>Branch Code<input name="slug" value="{{ slug }}" placeholder="main-street" autocapitalize="none" spellcheck="false" pattern="[a-z0-9\-]{1,100}" maxlength="100" title="Use lowercase a to z, 0 to 9, or hyphen." required>
+<small>Staff see this code automatically when they scan a counter in this branch.</small></label>
 <label>Time Zone<select name="timezone" required>
 {% for zone in zones %}<option value="{{ zone }}"{% if zone == timezone %} selected{% endif %}>{{ zone }}</option>{% endfor %}
 </select></label>
@@ -34,8 +34,8 @@
 <div class="table-pager" data-table-pager>
   <div class="pager-meta">
     <label class="pager-size">
-      <span>Rows per page</span>
-      <select data-table-size aria-label="Rows per page">
+      <span>Per page</span>
+      <select data-table-size aria-label="Per page">
         <option value="10" selected>10</option>
         <option value="25">25</option>
         <option value="50">50</option>

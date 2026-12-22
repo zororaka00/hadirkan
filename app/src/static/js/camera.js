@@ -2,6 +2,7 @@
 (() => {
   const data = find('#attendance').dataset;
   const {branchName, timezone, scan: nonce, now, expires} = data;
+  const selfieRequired = data.selfieRequired === 'true';
   let token = data.token;
   delete data.scan;
   delete data.token;
@@ -61,7 +62,13 @@
     sessionTime.dataset.soon = String(sessionEnd - time <= 60000);
     if (token && !saving) {
       if (time >= expiry) scan('Scan expired. Scan the counter QR again.');
-      else find('#scan-expiry').textContent = 'Scan expires in ' + Math.ceil((expiry - time) / 1000) + 's';
+      else {
+        const left = Math.ceil((expiry - time) / 1000);
+        const text = left >= 60
+          ? Math.floor(left / 60) + 'm ' + String(left % 60).padStart(2, '0') + 's'
+          : left + 's';
+        find('#scan-expiry').textContent = 'Scan expires in ' + text;
+      }
     }
     if (!checkIn) return;
     const hasSchedule = Number.isFinite(scheduled);
@@ -73,7 +80,9 @@
     find('#shift-limit').textContent = 'Latest clock out · ' + shortClock.format(deadline) + ' · ' + timezone;
     find('#shift-label').textContent = useSchedule ? 'Shift ends in' : 'Time left to clock out';
     find('#shift-time').textContent = countdown((useSchedule ? scheduled : deadline) - time);
-    const action = token ? 'Take a selfie and tap Clock Out Now.' : 'Scan the counter QR again when you leave.';
+    const action = token
+      ? (selfieRequired ? 'Take a selfie and tap Clock Out Now.' : 'Tap Clock Out Now.')
+      : 'Scan the counter QR again when you leave.';
     find('#shift-note').textContent = due ? 'Your shift has ended. Clock out now or ask your manager for help.' :
       action + (useSchedule ? ' You can clock out early.' : '');
     if (time >= deadline) {
@@ -124,8 +133,10 @@
   }
   function stop() {
     generation++;
-    video.srcObject?.getTracks().forEach(track => track.stop());
-    video.srcObject = null;
+    if (video && video.srcObject) {
+      video.srcObject.getTracks().forEach(track => track.stop());
+      video.srcObject = null;
+    }
   }
   function scan(message) {
     stop();
@@ -139,7 +150,13 @@
     if (!/^[0-9]{6}$/.test(token)) return scan();
     find('#rescan').hidden = true;
     find('#capture').hidden = false;
-    snap.disabled = retry.hidden = true;
+    if (!selfieRequired) {
+      hint.textContent = 'Tap below to record your attendance.';
+      snap.disabled = false;
+      return;
+    }
+    snap.disabled = true;
+    if (retry) retry.hidden = true;
     stop();
     const attempt = generation;
     try {
@@ -160,7 +177,7 @@
       if (attempt !== generation) return;
       stop();
       hint.textContent = 'Allow camera access in your browser and open the secure HTTPS page.';
-      retry.hidden = false;
+      if (retry) retry.hidden = false;
       if (typeof notice === 'function') notice('Camera permission required. Allow access and try again.', 'warning');
     }
   }
@@ -193,7 +210,10 @@
     saving = snap.disabled = true;
     hint.textContent = 'Saving your attendance…';
     try {
-      const row = await send('/api/attendance/submit','POST',{scan:nonce,token,selfie_base64:capture()});
+      const payload = selfieRequired
+        ? {scan: nonce, token, selfie_base64: capture()}
+        : {scan: nonce, token};
+      const row = await send('/api/attendance/submit', 'POST', payload);
       if (!sessionActive()) return;
       token = '';
       stop();
@@ -225,10 +245,10 @@
       snap.disabled = false;
     } finally {
       saving = false;
-      if (token && !document.hidden && !video.srcObject) start();
+      if (token && !document.hidden && selfieRequired && !video?.srcObject) start();
     }
   };
-  retry.onclick = start;
+  if (retry) retry.onclick = start;
   find('#done').onclick = () => {
     find('#success').hidden = true;
     if (!checkIn) scan('Scan the counter QR at the start of your next shift.');

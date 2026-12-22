@@ -40,7 +40,7 @@
 <td data-label="Time">{{ r.recorded_at.strftime('%H:%M') }}</td>
 <td data-label="Action"><span class="action-cell">{{ r.type.replace('_',' ').title() }}{% if r.late_minutes %} <span class="pill">{{ r.late_minutes }} min late</span>{% endif %}</span></td>
 <td data-label="Counter">{{ r.device }}</td>
-<td data-label="Selfie" class="cell-actions">{% if r.has_photo %}<button type="button" data-photo="{{ r.id }}" data-photo-name="{{ r.name }}" data-photo-meta="{{ r.type.replace('_',' ').title() }} · {{ r.recorded_at.strftime('%H:%M') }} · {{ r.device }}">View</button>{% elif r.manual_entry %}Manual{% else %}Expired{% endif %}</td>
+<td data-label="Selfie" class="cell-actions">{% if r.has_photo %}<button type="button" data-photo="{{ r.id }}" data-photo-name="{{ r.name }}" data-photo-meta="{{ r.type.replace('_',' ').title() }} · {{ r.recorded_at.strftime('%H:%M') }} · {{ r.device }}">View</button>{% elif r.manual_entry %}Manual{% elif r.photo_expired %}Expired{% else %}No selfie{% endif %}</td>
 </tr>
 {% else %}<tr data-empty-initial><td colspan="5" class="empty-cell">No attendance recorded today.</td></tr>{% endfor %}
 <tr data-empty-filtered hidden><td colspan="5" class="empty-cell">No matching record found.</td></tr>

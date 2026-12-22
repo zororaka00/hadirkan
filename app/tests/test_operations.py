@@ -80,6 +80,8 @@ def test_origin_and_dst(empty_portal, caplog):
             Settings(public_origin=origin)
     Settings(public_origin="http://example.test")
     assert "needs HTTPS" in caplog.text
+    Settings(public_origin="https://192.168.1.10")
+    assert "WebAuthn passkeys" in caplog.text
     zone = ZoneInfo("America/New_York")
     shift = {"start_time": clock(1), "end_time": clock(8), "late_tolerance_min": 0}
     assert lateness(datetime(2026, 3, 8, 3, 10, tzinfo=zone), shift) == 70
@@ -259,6 +261,7 @@ def test_history_pagination_and_assets(portal):
 
 def test_busy_pool_and_slow_upload(portal, monkeypatch):
     c, conn = portal
+    conn.execute("UPDATE organizations SET selfie_required=true")
     staff = login(c, EMP)
     image = BytesIO()
     Image.new("RGB", (10, 10)).save(image, "JPEG")
@@ -355,13 +358,15 @@ def test_settings_removal_and_redacted_errors(portal, caplog):
         headers=owner,
         json_data={"telegram_bot_token": None, "telegram_notify_enabled": False},
     ).ok
+    # No-op settings submissions must not create duplicate audit log entries.
+    assert c.patch(path, headers=owner, json_data={"telegram_notify_enabled": False}).ok
     assert "Remove Token" not in c.get("/admin/settings", headers=owner).text
     audit = c.get(
         "/admin/audit", headers=owner, query_params={"action": "settings.update", "size": "10"}
     )
     assert audit.text.count("<tr data-row>") == 2
     assert (
-        "No recorded changes"
+        "No recorded activity"
         in c.get("/admin/audit", headers=owner, query_params={"search": "no such person"}).text
     )
     assert c.get("/admin/audit", headers=owner, query_params={"size": "0"}).status_code == 400

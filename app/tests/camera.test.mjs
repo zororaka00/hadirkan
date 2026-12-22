@@ -9,17 +9,21 @@ const source = readFileSync(new URL('../src/static/js/camera.js', import.meta.ur
 // An in-memory camera, canvas and transport. No access to real cameras or networks.
 const startTime = '2026-12-19T12:00:00Z';
 const shift = {scheduled:'2026-12-19T16:00:00Z',deadline:'2026-12-20T04:00:00Z'};
-async function preview(token, failure, active = false, sessionSeconds = 1800) {
+async function preview(token, failure, active = false, sessionSeconds = 1800, selfieRequired = true, expires = '2026-12-19T12:00:40Z') {
   const elements = new Map();
   const find = key => {
+    if (!selfieRequired && (key === 'video' || key === '#retry')) return null;
     if (!elements.has(key)) elements.set(key, { dataset:{}, remove() { this.removed = true; }, prepend() {} });
     return elements.get(key);
   };
   find('#attendance').dataset = {branchName:'Example branch', timezone:'UTC', scan:'test-scan', token,
+    selfieRequired: String(selfieRequired),
     sessionExpires:new Date(Date.parse(startTime) + sessionSeconds * 1000).toISOString(),
-    now:startTime, expires:'2026-12-19T12:00:40Z'};
+    now:startTime, expires};
   find('#shift').dataset = active ? {...shift, checkIn:'original', ...active} : {};
-  Object.assign(find('video'), {videoWidth: 1280, videoHeight: 720, readyState: 4, play: async () => {}});
+  if (selfieRequired) {
+    Object.assign(find('video'), {videoWidth: 1280, videoHeight: 720, readyState: 4, play: async () => {}});
+  }
   const trace = {frames: 0, stops: 0, stamps: [], sent: [], cameras: 0};
   const canvas = {
     getContext: () => ({
@@ -207,4 +211,36 @@ test('a server sign-out ends an open page during submission or shift refresh',as
     assert.equal(find('#session-ended').hidden,false);
     assert.equal(trace.stops,1);
   }
+});
+
+test('when selfies are disabled, attendance submits without requesting the camera or sending an image', async () => {
+  const {find, trace} = await preview('012345', null, true, 1800, false);
+  assert.equal(trace.cameras, 0);
+  assert.equal(find('#capture').hidden, false);
+  assert.equal(find('#snap').disabled, false);
+  assert.equal(find('#hint').textContent, 'Tap below to record your attendance.');
+  assert.match(find('#shift-note').textContent, /^Tap Clock Out Now\./);
+  assert.doesNotMatch(find('#shift-note').textContent, /selfie/i);
+  trace.document.hidden = true;
+  trace.visibilitychange();
+  trace.document.hidden = false;
+  trace.visibilitychange();
+  await setImmediate();
+  assert.equal(trace.cameras, 0);
+  assert.equal(find('#snap').disabled, false);
+  await find('#snap').onclick();
+  assert.deepEqual(trace.sent, [{
+    url:'/api/attendance/submit', method:'POST', scan:'test-scan', token:'012345'
+  }]);
+  assert.equal(trace.frames, 0);
+  assert.equal(find('#success').hidden, false);
+  assert.equal(find('#shift').hidden, true);
+});
+
+test('multi-minute scan countdown formats as minutes and seconds then switches to seconds', async () => {
+  const {find, trace} = await preview('012345', null, false, 1800, false, '2026-12-19T12:05:00Z');
+  assert.equal(find('#scan-expiry').textContent, 'Scan expires in 5m 00s');
+  trace.now += 245000;
+  trace[1000]();
+  assert.equal(find('#scan-expiry').textContent, 'Scan expires in 55s');
 });

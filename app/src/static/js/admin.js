@@ -49,8 +49,8 @@ function saveMessageFor(api, isEdit) {
   if (api.includes('/devices')) return isEdit ? 'Device updated.' : 'Device added.';
   if (api.includes('/shifts')) return isEdit ? 'Shift updated.' : 'Shift added.';
   if (api.endsWith('/checkout')) return 'Manual clock out saved.';
-  if (api.includes('/settings')) return 'Settings saved.';
-  return 'Changes saved.';
+  if (api.includes('/settings')) return 'Setting saved.';
+  return 'Saved.';
 }
 
 async function copyFieldValue(button) {
@@ -118,7 +118,7 @@ function refreshAccess(form, selectVisible) {
   all.disabled = visible === 0;
   all.checked = visible > 0 && marked === visible;
   all.indeterminate = marked > 0 && marked < visible;
-  form.querySelector('[data-all-label]').textContent = search ? 'Select results' : 'Select all';
+  form.querySelector('[data-all-label]').textContent = search ? 'Select result' : 'Select all';
   form.querySelector('[data-branch-empty]').hidden = visible > 0;
   form.querySelector('[data-branch-count]').textContent = selected + ' of ' + Array.from(boxes).filter(b => !b.disabled).length + ' selected';
 }
@@ -432,7 +432,7 @@ document.addEventListener('submit', async event => {
   const data = Object.fromEntries(fields);
   normalizePhone(data);
   for (const box of form.querySelectorAll('[type=checkbox]')) {
-    if (box.name && box.name !== 'branch_ids') data[box.name] = box.checked;
+    if (box.name && box.name !== 'branch_ids' && !box.disabled) data[box.name] = box.checked;
   }
   if (form.dataset.api === '/api/admin/admins') {
     data.branch_ids = fields.getAll('branch_ids');
@@ -446,7 +446,7 @@ document.addEventListener('submit', async event => {
     }
   }
   if ('confirm_password' in data && data.password !== data.confirm_password) {
-    notice('Passwords do not match. Check both fields and try again.', 'error');
+    notice('Password does not match. Check both and try again.', 'error');
     return;
   }
   if (form.dataset.api.endsWith('/checkout')) {
@@ -462,7 +462,7 @@ document.addEventListener('submit', async event => {
     const result = await send(form.dataset.api + (id ? '/' + id : ''),
       id ? 'PATCH' : form.dataset.method || 'POST', data);
     if (form.dataset.api === '/api/admin/branches') {
-      flashNotice('Branch created. Add your team and devices here.', 'success');
+      flashNotice('Branch created. Add your team and counter here.', 'success');
       location.assign('/admin/dashboard?branch=' + encodeURIComponent(result.id));
     } else if (result.secret_key) {
       form.closest('dialog').close();
@@ -540,7 +540,7 @@ document.addEventListener('click', async event => {
       const close = !!opt.archive;
       if (await confirmAction({
         title: close ? 'Archive Branch' : 'Restore Branch',
-        message: close ? 'Pause access and attendance at ' + opt.name + '? Records will be kept.'
+        message: close ? 'Pause access and attendance at ' + opt.name + '? Existing data will be kept.'
           : 'Reopen ' + opt.name + ' and resume access for assigned staff?',
         confirmLabel: close ? 'Archive' : 'Restore', danger: close
       })) {
@@ -551,9 +551,9 @@ document.addEventListener('click', async event => {
       return;
     }
     if ('removeToken' in opt) {
-      if (await confirmAction({title:'Remove Token', message:'Remove the saved bot token and turn off alerts?', confirmLabel:'Remove', danger:true})) {
+      if (await confirmAction({title:'Remove Token', message:'Remove the saved bot token and turn off alert delivery?', confirmLabel:'Remove', danger:true})) {
         await send('/api/admin/settings','PATCH',{telegram_bot_token:null, telegram_notify_enabled:false});
-        flashNotice('Token removed. Alerts disabled.');
+        flashNotice('Token removed. Alert disabled.');
         location.reload();
       }
       return;
@@ -663,6 +663,15 @@ document.addEventListener('click', async event => {
       form.dataset.id = row.id || '';
       const pinHint = form.querySelector('[data-pin-hint]');
       if (pinHint) pinHint.hidden = !row.id;
+      const resetPasskey = form.querySelector('[data-reset-passkey]');
+      if (resetPasskey) {
+        resetPasskey.hidden = !row.has_passkey;
+        const box = form.elements.reset_passkey;
+        box.onchange = () => {
+          form.elements.pin.required = box.checked;
+          pinHint.hidden = box.checked;
+        };
+      }
       const heading = dialog.querySelector('[data-dialog-title]');
       if (heading) {
         heading.textContent = row.id

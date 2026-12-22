@@ -21,7 +21,7 @@
 <label>Per Page<select name="size">{% for n in [10,25,50,100] %}<option value="{{ n }}" {% if n==result.size %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
 <div class="action-cell"><button class="primary">Apply</button><a href="{{ branch_query }}" class="button">Reset</a></div>
 </form>
-<p class="sub mb-4">In Progress shows open shifts. After 16 hours they appear as Incomplete. Verify the check in and actual leaving time before helping someone clock out.</p>
+<p class="sub mb-4">In Progress shows an open shift. After 16 hours it appears as Incomplete. Verify the check in and actual leaving time before helping someone clock out.</p>
 <div class="scroll table-wrap"><table class="data-table">
 <thead><tr><th>Employee</th><th>When</th><th>Attendance</th><th>Counter</th><th>Action</th></tr></thead>
 <tbody>
@@ -37,7 +37,7 @@
 <td data-label="Counter">{{ r.device }}</td>
 <td data-label="Action" class="cell-actions"><div class="action-cell">
 {% if r.has_photo %}<button type="button" data-photo="{{ r.id }}" data-photo-name="{{ r.name }}" data-photo-meta="{{ stamp }} · {{ r.device }}">Selfie</button>
-{% else %}<small>{{ 'Manual' if r.manual_entry else 'Photo expired' }}</small>{% endif %}
+{% else %}<small>{{ 'Manual' if r.manual_entry else ('Photo expired' if r.photo_expired else 'No selfie') }}</small>{% endif %}
 {% if r.in_progress or r.incomplete %}<button type="button" data-checkout="{{ r.id }}" data-active="{{ 'yes' if r.in_progress else 'no' }}" data-summary="{{ r.name }} · {{ r.device }} · Checked in {{ stamp }} · {{ user.timezone }}" data-start="{{ r.recorded_at.strftime('%Y-%m-%dT%H:%M') }}">{{ 'Help Clock Out' if r.in_progress else 'Add Clock Out' }}</button>{% endif %}
 </div></td></tr>
 {% else %}<tr><td class="empty-cell" colspan="5">No matching attendance.</td></tr>{% endfor %}

@@ -10,18 +10,18 @@ button{color:white;background:#106850;font-weight:bold}small{display:block;margi
 summary{cursor:pointer;font-weight:600;margin:14px 0}#status{color:#106850}</style>
 <header>HADIRKAN / DEVICE SETUP</header><h1>Connect your counter</h1>
 <form action="/save" method="post" autocomplete="off">
-<label>Workplace Wi-Fi name<input name="ssid" required maxlength="32"></label>
-<label>Wi-Fi password<input name="password" type="password" minlength="8" maxlength="63" required></label>
-<details><summary>Static IP (optional)</summary><small>Use a fixed IP for printed stickers or reserve the address on your router.</small>
+<label>Workplace WiFi name<input name="ssid" required maxlength="32"></label>
+<label>WiFi password<input name="password" type="password" minlength="8" maxlength="63" required></label>
+<details><summary>Static IP (optional)</summary><small>Use a fixed IP for your printed QR sticker or reserve the address on your router.</small>
 <label>Static IP<input name="ip" placeholder="192.168.1.250"></label>
 <label>Gateway<input name="gateway" placeholder="192.168.1.1"></label>
 <label>Subnet mask<input name="subnet" value="255.255.255.0"></label>
 <label>Primary DNS<input name="dns" value="8.8.8.8"></label></details>
-<h3>Device credentials</h3>
+<h3>Device credential</h3>
 <small>Choose Copy Setup in Connect Counter. The server selects the branch automatically.</small>
 <label>Paste setup<input type="password" id="bundle" maxlength="400" autocomplete="off"></label>
 <small role="status" id="status"></small>
-<details open id="manual"><summary>Enter credentials separately</summary>
+<details open id="manual"><summary>Enter credential separately</summary>
 <label>Server URL<input name="server" type="url" required placeholder="https://attendance.example.com" autocapitalize="none"></label>
 <label>Device code<input name="code" required maxlength="64" autocapitalize="none"></label>
 <label>Secret key<input name="secret" type="password" required pattern="[a-fA-F0-9]{32}"></label></details>
@@ -40,7 +40,7 @@ bundle.oninput=()=>{
   fields.secret.value=ok?parts[2]:'';
   manual.open=!ok;
   const branch=parts[3]?'Branch '+parts[3]+' · ':'';
-  document.getElementById('status').textContent=ok?branch+parts[1]+' on '+parts[0]:'Paste the full setup or fill in the fields below.';
+  document.getElementById('status').textContent=ok?branch+parts[1]+' on '+parts[0]:'Paste the full setup or fill in each field below.';
   bundle.value='';
 };
 manual.addEventListener('invalid',()=>{manual.open=true},true);

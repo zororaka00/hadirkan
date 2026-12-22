@@ -17,7 +17,13 @@ if (loginExpiry) {
       loginExpiry.textContent = 'Scan expired. Scan the counter QR again to sign in.';
       return;
     }
-    loginExpiry.textContent = 'QR scan expires in ' + seconds + 's. Sign in and take your selfie.';
+    const left = seconds >= 60
+      ? Math.floor(seconds / 60) + 'm ' + String(seconds % 60).padStart(2, '0') + 's'
+      : seconds + 's';
+    const nextStep = loginExpiry.dataset.selfieRequired === 'true'
+      ? 'Sign in and take your selfie.'
+      : 'Sign in and confirm attendance.';
+    loginExpiry.textContent = 'QR scan expires in ' + left + '. ' + nextStep;
     setTimeout(showExpiry, 1000);
   }
   showExpiry();
@@ -276,15 +282,22 @@ document.addEventListener('submit', async event => {
   const form = event.target;
   if (!form.dataset.api || form.dataset.api.startsWith('/api/admin/')) return;
   event.preventDefault();
+  if (form.dataset.submitting) return;
   const data = Object.fromEntries(new FormData(form));
   normalizePhone(data);
   if ('confirm_password' in data && data.password !== data.confirm_password) {
-    return notice('Passwords do not match. Check both fields and try again.', 'error');
+    return notice('Password does not match. Check both and try again.', 'error');
   }
   const button = event.submitter;
+  form.dataset.submitting = 'true';
   if (button) button.disabled = true;
   try {
     const result = await send(form.dataset.api, 'POST', data);
+    if (result.registration && form.id === 'employee-login') {
+      form.reset();
+      form.dispatchEvent(new CustomEvent('enroll', {detail: result.registration}));
+      return;
+    }
     if (location.pathname === '/setup') {
       form.reset();
       form.hidden = true;
@@ -294,6 +307,7 @@ document.addEventListener('submit', async event => {
   } catch (error) {
     notice(error.message, 'error');
   } finally {
+    delete form.dataset.submitting;
     if (button) button.disabled = false;
   }
 });

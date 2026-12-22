@@ -1,4 +1,17 @@
+import {createHmac, randomBytes} from 'node:crypto';
 import {test, expect} from '@playwright/test';
+
+function signedScanUrl(code, secret, windowNum) {
+  const nonce = randomBytes(16).toString('hex');
+  const buf = Buffer.alloc(8);
+  buf.writeBigUInt64BE(BigInt(windowNum));
+  const digest = createHmac('sha256', Buffer.from(secret, 'utf8')).update(buf).digest();
+  const offset = digest[digest.length - 1] & 15;
+  const token = String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+  const payload = `scan-v1\n${code}\n${windowNum}\n${nonce}\n${token}`;
+  const sig = createHmac('sha256', Buffer.from(secret, 'utf8')).update(payload).digest('hex');
+  return `/scan?d=${code}&w=${windowNum}&n=${nonce}&s=${sig}`;
+}
 
 test('branch, mobile navigation, credentials, history and expired session', async ({page,context}) => {
   const errors = [];
@@ -105,10 +118,159 @@ test('archive retains an existing assignment, profile and alert updates work', a
   await page.getByRole('button',{name:'Save Profile'}).click();
   await expect(page.locator('.account-summary')).toContainText('Test Owner');
   await visit('Setting');
+  await expect(page.locator('[name=selfie_required]')).not.toBeChecked();
+  await expect(page.locator('[name=scan_expiry_minutes]')).toHaveValue('5');
+  await expect(page.locator('[name=telegram_send_selfie]')).toBeDisabled();
+  await expect(page.locator('main')).toContainText('Attendance selfie is currently off');
+  await page.locator('[name=selfie_required]').check();
+  await page.locator('[name=scan_expiry_minutes]').fill('7');
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.getByRole('button',{name:'Save Policy'}).click()
+  ]);
+  await expect(page.locator('[name=selfie_required]')).toBeChecked();
+  await expect(page.locator('[name=scan_expiry_minutes]')).toHaveValue('7');
+  await expect(page.locator('[name=telegram_send_selfie]')).toBeEnabled();
+  await expect(page.locator('main')).not.toContainText('Attendance selfie is currently off');
+  await page.locator('[name=selfie_required]').uncheck();
+  await page.locator('[name=scan_expiry_minutes]').fill('5');
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.getByRole('button',{name:'Save Policy'}).click()
+  ]);
+  await expect(page.locator('[name=selfie_required]')).not.toBeChecked();
+  await expect(page.locator('[name=scan_expiry_minutes]')).toHaveValue('5');
+  await expect(page.locator('[name=telegram_send_selfie]')).toBeDisabled();
+  await expect(page.locator('main')).toContainText('Attendance selfie is currently off');
   await page.locator('[name=telegram_bot_token]').fill('123:fake');
   await page.locator('[name=telegram_chat_id]').fill('123');
   await page.getByRole('button',{name:'Save Alert'}).click();
   await page.locator('[data-remove-token]').click();
   await page.locator('[data-confirm-ok]').click();
   await expect(page.locator('[data-remove-token]')).toHaveCount(0);
+});
+
+test('employee passkey setup, optional selfie attendance, access filters and passkey reset', async ({page, browser}) => {
+  const errors = [];
+  const watch = target => {
+    target.on('pageerror', e => errors.push(e.message));
+    target.on('console', m => { if (/Content Security Policy/i.test(m.text())) errors.push(m.text()); });
+  };
+  watch(page);
+  await page.goto('/admin/login');
+  await page.locator('[name=email]').fill('admin@example.test');
+  await page.locator('[name=password]').fill(process.env.SMOKE_PASSWORD);
+  await page.locator('form button.primary').click();
+  await expect(page.locator('h1')).toHaveText('Overview');
+  const visit = label => page.locator('nav').getByText(label,{exact:true}).click();
+
+  await visit('Branch');
+  await expect(page.locator('[data-row]').filter({hasText:'Main Street Branch'})).toContainText('No selfie');
+  await expect(page.locator('[data-row]').filter({hasText:'Main Street Branch'})).toContainText('5 min scan');
+  await page.locator('[data-table-filter=selfie]').selectOption('No selfie');
+  await expect(page.locator('[data-row]:not([hidden])')).toContainText(['Main Street Branch']);
+  await page.locator('[data-table-reset]').click();
+
+  await visit('Employee');
+  await page.locator('[data-open=employee]').first().click();
+  const dlg = page.locator('#employee');
+  await dlg.locator('[name=name]').fill('Rina Passkey');
+  await dlg.locator('[name=phone]').fill('0812000111');
+  await dlg.locator('[name=pin]').fill('246810');
+  await expect(dlg.locator('[name=pin_login_allowed]')).not.toBeChecked();
+  await Promise.all([page.waitForEvent('load'), dlg.locator('button.primary').click()]);
+
+  await page.locator('[data-table-filter=access]').selectOption('Setup pending');
+  await expect(page.locator('[data-row]:not([hidden])')).toContainText(['Rina Passkey']);
+  await page.locator('[data-table-reset]').click();
+  await page.locator('[data-table-search]').fill('setup pending');
+  await expect(page.locator('[data-row]:not([hidden])')).toContainText(['Rina Passkey']);
+  await page.locator('[data-table-reset]').click();
+
+  const code = process.env.SMOKE_DEVICE_CODE;
+  const secret = process.env.SMOKE_DEVICE_SECRET;
+  const empContext = await browser.newContext({
+    baseURL: process.env.SMOKE_URL,
+    viewport: {width: 390, height: 844}
+  });
+  try {
+    const empPage = await empContext.newPage();
+    watch(empPage);
+    const cdp = await empContext.newCDPSession(empPage);
+    await cdp.send('WebAuthn.enable');
+    await cdp.send('WebAuthn.addVirtualAuthenticator', {
+      options: {
+        protocol: 'ctap2',
+        transport: 'internal',
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true
+      }
+    });
+
+    // 1. First scan: enroll passkey via PIN and clock in without camera (selfie_required=false).
+    const firstWindow = Math.floor(Date.now() / 30000);
+    await empPage.goto(signedScanUrl(code, secret, firstWindow));
+    await expect(empPage).toHaveURL(/\/login$/);
+    await expect(empPage.locator('#passkey')).toBeVisible();
+    await expect(empPage.locator('#login-expiry')).toContainText(/[45]m \d\ds/);
+    await empPage.locator('#pin-access summary').click();
+    await empPage.locator('[name=phone]').fill('0812000111');
+    await empPage.locator('[name=pin]').fill('246810');
+    await empPage.getByRole('button',{name:/Continue with PIN/}).click();
+    await expect(empPage.locator('#create-passkey')).toBeVisible();
+    await expect(empPage.locator('#passkey-status')).toContainText('confirm attendance');
+    await Promise.all([empPage.waitForURL(/\/attendance$/), empPage.locator('#create-passkey').click()]);
+    await expect(empPage.locator('video')).toHaveCount(0);
+    await empPage.locator('#snap').click();
+    await expect(empPage.locator('#success h2')).toContainText('Clocked in');
+
+    // Admin sees No selfie in Overview and Passkey access in Employee table.
+    await visit('Overview');
+    await expect(page.locator('[data-row]').filter({hasText:'Rina Passkey'})).toContainText('No selfie');
+    await visit('Employee');
+    const rinaRow = page.locator('[data-row]').filter({hasText:'Rina Passkey'});
+    await expect(rinaRow).toContainText('Passkey');
+
+    // 2. Second scan: 1-tap passkey login (no phone/PIN) and clock out.
+    let secondWindow = Math.floor(Date.now() / 30000);
+    if (secondWindow === firstWindow) {
+      const rem = 30000 - (Date.now() % 30000);
+      if (rem < 5000) {
+        await empPage.waitForTimeout(rem + 250);
+        secondWindow = Math.floor(Date.now() / 30000);
+      } else {
+        secondWindow = firstWindow - 1;
+      }
+    }
+    await empPage.goto(signedScanUrl(code, secret, secondWindow));
+    await expect(empPage).toHaveURL(/\/login$/);
+    await Promise.all([empPage.waitForURL(/\/attendance$/), empPage.locator('#passkey').click()]);
+    await expect(empPage.locator('#snap')).toContainText('Clock Out Now');
+    await empPage.locator('#snap').click();
+    await expect(empPage.locator('#success h2')).toContainText('Clocked out');
+
+    // 3. Admin resets passkey with a new PIN; old passkey fails and new PIN re-enrolls.
+    await rinaRow.getByRole('button',{name:'Edit / Access'}).click();
+    await expect(dlg.locator('[name=reset_passkey]')).toBeVisible();
+    await dlg.locator('[name=reset_passkey]').check();
+    await dlg.locator('[name=pin]').fill('654321');
+    await Promise.all([page.waitForEvent('load'), dlg.locator('button.primary').click()]);
+    await expect(page.locator('[data-row]').filter({hasText:'Rina Passkey'})).toContainText('Setup pending');
+
+    await empPage.goto(signedScanUrl(code, secret, Math.floor(Date.now() / 30000)));
+    await empPage.locator('#passkey').click();
+    await expect(empPage.locator('#passkey-status')).toContainText('Passkey not verified');
+
+    await empPage.goto(signedScanUrl(code, secret, Math.floor(Date.now() / 30000)));
+    await empPage.locator('#pin-access summary').click();
+    await empPage.locator('[name=phone]').fill('0812000111');
+    await empPage.locator('[name=pin]').fill('654321');
+    await empPage.getByRole('button',{name:/Continue with PIN/}).click();
+    await expect(empPage.locator('#create-passkey')).toBeVisible();
+    await Promise.all([empPage.waitForURL(/\/attendance$/), empPage.locator('#create-passkey').click()]);
+  } finally {
+    await empContext.close();
+  }
+  expect(errors).toEqual([]);
 });

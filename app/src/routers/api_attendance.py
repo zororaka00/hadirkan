@@ -11,10 +11,15 @@ router = SubRouter(prefix="/api/attendance")
 @router.post("/submit")
 @endpoint("EMPLOYEE", detached=True)
 async def record(request, conn, user, data):
+    raw_selfie = data.get("selfie_base64")
+    if raw_selfie is not None:
+        if not isinstance(raw_selfie, str) or "\0" in raw_selfie or len(raw_selfie) > 204800:
+            raise Problem(400, "Check selfie base64.")
+        raw_selfie = raw_selfie.strip() or None
     result = await submit(
         user,
         field(data, "token", 6, "[0-9]{6}"),
-        field(data, "selfie_base64", 204800),
+        raw_selfie,
         request,
         data.get("scan"),
     )

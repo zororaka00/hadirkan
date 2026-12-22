@@ -6,7 +6,7 @@ dependencies = [
   "robyn>=0.88,<0.89", "psycopg[binary,pool]>=3.2,<4", "jinja2>=3.1",
   "pyjwt>=2.10,<3", "argon2-cffi>=23", "cryptography>=44", "boto3>=1.36,<2",
   "openpyxl>=3.1", "httpx>=0.28,<1", "segno>=1.6", "pydantic-settings>=2.7,<3",
-  "tzdata", "pillow>=11.2", "python-dotenv>=1"
+  "tzdata", "pillow>=11.2", "python-dotenv>=1", "webauthn>=2.7,<3"
 ]
 
 [dependency-groups]

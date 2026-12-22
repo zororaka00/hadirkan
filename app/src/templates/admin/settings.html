@@ -12,15 +12,32 @@
 <div class="shift-actions"><button type="button" data-open="shift" data-record='{{ s|tojson }}'>Edit</button>
 <button type="button" class="danger" data-delete="/api/admin/shifts/{{ s.id }}" data-delete-name="{{ s.name }}">Delete</button></div></div>{% else %}<p class="sub">Add a shift to track late arrival and work hour.</p>{% endfor %}</section>
 </div>
+<div class="space-y-5">
+{% if is_owner %}
+<section class="panel"><h3>Attendance Policy</h3>
+<p class="sub">Control whether this branch requires a front camera selfie and how long a verified QR scan stays open for passkey setup, sign in and attendance confirmation.</p>
+<form method="post" data-api="/api/admin/settings" data-method="PATCH">
+<div class="dialog-stack">
+<label class="check"><input type="checkbox" name="selfie_required" {% if org.selfie_required %}checked{% endif %}> Require selfie for attendance</label>
+<small>Disabled by default. Turn this on if you want visual proof alongside passkey or approved PIN sign in.</small>
+</div>
+<div class="dialog-stack">
+<label>QR Scan Expiry (min)<input type="number" name="scan_expiry_minutes" min="1" max="30" required value="{{ org.scan_expiry_minutes }}"></label>
+<small>Default is 5 min (1 to 30 min). Gives staff enough time for first passkey setup while keeping counter QR check strict.</small>
+</div>
+<div class="form-actions"><button class="primary">Save Policy</button></div>
+</form></section>
+{% endif %}
 <section class="panel"><h3>Telegram Alert</h3>
-<p class="sub">Only send photo with staff consent. Telegram will receive a copy of each attachment.</p>
+<p class="sub">Only send photo with staff consent. Telegram will receive a copy of each attachment.{% if not org.selfie_required %} Attendance selfie is currently off for this branch, so alert delivery will be text only.{% endif %}</p>
 <form method="post" data-api="/api/admin/settings" data-method="PATCH">
 <label>Bot Token<span class="secret-field"><input name="telegram_bot_token" type="password" autocomplete="off" placeholder="{{ '•••••••• (keep saved token)' if org.configured else 'From BotFather' }}">{{ secret_toggle('Show bot token') }}</span></label>
 <label>Chat ID<input name="telegram_chat_id" value="{{ org.telegram_chat_id or '' }}"></label>
 <label class="check"><input type="checkbox" name="telegram_notify_enabled" {% if org.telegram_notify_enabled %}checked{% endif %}> Enable Alert</label>
-<label class="check"><input type="checkbox" name="telegram_send_selfie" {% if org.telegram_send_selfie %}checked{% endif %}> Attach Selfie</label>
+<label class="check{% if not org.selfie_required %} is-disabled{% endif %}"><input type="checkbox" name="telegram_send_selfie" {% if org.telegram_send_selfie %}checked{% endif %} {% if not org.selfie_required %}disabled{% endif %}><span>Attach Selfie{% if not org.selfie_required %} <small>(inactive while attendance selfie is off)</small>{% endif %}</span></label>
 <div class="form-actions"><button class="primary">Save Alert</button><button type="button" data-test>Test Connection</button>{% if org.configured %}<button type="button" class="danger" data-remove-token>Remove Token</button>{% endif %}</div>
-</form></section></div>
+</form></section>
+</div></div>
 <dialog id="shift" data-title-add="Add Shift" data-title-edit="Edit Shift">
 <div class="dialog-head"><h2 data-dialog-title>Shift Info</h2>{{ dialog_close('Close shift dialog') }}</div>
 <form method="post" data-api="/api/admin/shifts">

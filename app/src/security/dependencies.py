@@ -212,11 +212,11 @@ def endpoint(role=None, page=False, *, detached=False, prepare=None, branch_lock
                 result = error_response(
                     page,
                     409,
-                    "Already in use. Check the details or deactivate this record instead.",
+                    "Already in use. Check the input or deactivate this record instead.",
                     request_id,
                 )
             except (ValueError, OverflowError, psycopg.DataError, psycopg.errors.CheckViolation):
-                result = error_response(page, 400, "Check the submitted values.", request_id)
+                result = error_response(page, 400, "Check the submitted input.", request_id)
             except Exception as exc:
                 # Preserve stack frames, never interpolate SQL details, URLs or credentials.
                 log.exception(

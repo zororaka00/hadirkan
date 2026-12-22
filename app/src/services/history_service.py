@@ -41,6 +41,7 @@ async def search(conn, user, params):
         """WITH ordered AS (
         SELECT id,user_id,device_id,type,recorded_at,late_minutes,manual_entry,manual_reason,
             recorded_by,selfie_key IS NOT NULL AS has_photo,
+            selfie_deleted_at IS NOT NULL AS photo_expired,
             lead(type) OVER seq AS next_type, lead(recorded_at) OVER seq AS next_at
         FROM attendances WHERE organization_id=%(org)s AND recorded_at>=%(start)s
           AND recorded_at<%(end)s::timestamptz+interval '16 hours'
@@ -63,7 +64,7 @@ async def search(conn, user, params):
         SELECT * FROM filtered ORDER BY recorded_at DESC,id DESC LIMIT %(size)s OFFSET %(offset)s
     )
     SELECT t.total,b.id,b.type,b.recorded_at AT TIME ZONE %(zone)s AS recorded_at,
-        b.late_minutes,b.has_photo,b.manual_entry,b.manual_reason,b.in_progress,b.incomplete,u.name,d.name AS device,
+        b.late_minutes,b.has_photo,b.photo_expired,b.manual_entry,b.manual_reason,b.in_progress,b.incomplete,u.name,d.name AS device,
         actor.name AS author
     FROM (SELECT count(*) AS total FROM filtered) t LEFT JOIN batch b ON true
     LEFT JOIN users u ON u.id=b.user_id LEFT JOIN devices d ON d.id=b.device_id

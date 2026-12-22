@@ -3,11 +3,12 @@
 from db import many, one
 
 
-async def branches(conn, user, branch_id=None, archived=False):
+async def branches(conn, user, branch_id=None, archived=False, *, include_policy=False):
     """Use the same access rule for the picker and individual admin requests."""
+    extra = ", o.selfie_required, o.scan_expiry_minutes" if include_policy else ""
     return await many(
         conn,
-        """SELECT o.id, o.name, o.slug, o.timezone, o.id = %(home)s AS is_home
+        f"""SELECT o.id, o.name, o.slug, o.timezone, o.id = %(home)s AS is_home{extra}
            FROM admin_workspace_access a JOIN organizations o ON a.organization_id=o.id
            JOIN users u ON u.id=a.admin_id
            WHERE a.admin_id=%(admin)s AND u.is_active AND u.session_version=%(version)s

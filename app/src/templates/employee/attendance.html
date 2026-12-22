@@ -4,7 +4,8 @@
 {% block body %}
 <main class="phone" id="attendance" data-branch-name="{{ user.branch_name }}" data-timezone="{{ user.timezone }}"
     data-now="{{ now }}" data-session-expires="{{ user.session_expires_at.isoformat() }}"
-    data-expires="{{ expires }}" data-scan="{{ scan }}" data-token="{{ token }}">
+    data-expires="{{ expires }}" data-scan="{{ scan }}" data-token="{{ token }}"
+    data-selfie-required="{{ 'true' if selfie_required else 'false' }}">
     <header class="att-head">{{ logo('#attendance', 'light') }}<button type="button" class="att-logout" data-logout>Sign Out</button>
     </header>
     <section class="att-hero">
@@ -13,7 +14,7 @@
             <span id="next" class="pill {{ 'ok' if action=='CHECK_IN' else '' }}">{{ 'Next: Clock In' if action=='CHECK_IN' else 'Next: Clock Out' }}</span>
         </div>
         <h2>Hello, {{ user.name }}</h2>
-        <p class="session-info">Session ends in <strong id="session-time" role="timer"></strong> · {{ employee_session_minutes }} minutes from sign-in</p>
+        <p class="session-info">Session ends in <strong id="session-time" role="timer"></strong> · {{ employee_session_minutes }} minutes from sign in</p>
     </section>
     <section id="shift" class="shift" hidden data-check-in="{{ check_in or '' }}"
         data-scheduled="{{ shift.scheduled or '' }}" data-deadline="{{ shift.deadline or '' }}">
@@ -27,17 +28,17 @@
     </section>
     <section class="panel" id="rescan" hidden>
         <h3>Scan at the counter</h3>
-        <p class="my-3" id="scan-text" role="status">Connect to your workplace Wi-Fi and scan the counter QR again.</p>
+        <p class="my-3" id="scan-text" role="status">Connect to your workplace WiFi and scan the counter QR again.</p>
     </section>
     <section id="capture" class="panel" hidden>
-        <div class="preview"><video autoplay muted playsinline></video><span>Live Camera</span></div>
-        <p class="sub my-3" id="hint" role="status">Starting camera…</p>
+        {% if selfie_required %}<div class="preview"><video autoplay muted playsinline></video><span>Live Camera</span></div>{% endif %}
+        <p class="sub my-3" id="hint" role="status">{{ 'Starting camera…' if selfie_required else 'Tap below to record your attendance.' }}</p>
         <p id="scan-expiry" class="eyebrow"></p>
         <div class="capture-actions">
             <button class="primary w-full py-4" id="snap" disabled>
                 {{ 'Clock In Now' if action=='CHECK_IN' else 'Clock Out Now' }}
             </button>
-            <button type="button" class="w-full" id="retry" hidden>Try Camera Again</button>
+            {% if selfie_required %}<button type="button" class="w-full" id="retry" hidden>Try Camera Again</button>{% endif %}
         </div>
     </section>
     <section id="success" class="panel success" role="status" hidden>
@@ -57,7 +58,7 @@
     <section class="panel mt-5" role="status">
         <p class="eyebrow">Employee attendance</p>
         <h2>Session ended</h2>
-        <p class="my-3">Connect to your workplace Wi-Fi, scan the counter QR again and sign in with your phone number and PIN.</p>
+        <p class="my-3">Connect to your workplace WiFi, scan the counter QR again, and use your passkey or approved PIN.</p>
         <p class="sub">Signing out does not clock you out. Check Recent Activity before recording your next entry.</p>
     </section>
 </main>

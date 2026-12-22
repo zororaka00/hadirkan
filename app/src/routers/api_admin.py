@@ -1,4 +1,5 @@
 import asyncio
+import re
 import secrets
 from datetime import time
 
@@ -64,7 +65,8 @@ async def add_branch(request, conn, user, data):
 
 async def listing(conn, org, resource):
     queries = {
-        "employees": """SELECT u.id,u.name,u.phone,u.shift_id,u.is_active,s.name AS shift_name
+        "employees": """SELECT u.id,u.name,u.phone,u.shift_id,u.is_active,s.name AS shift_name,
+        u.passkey_id IS NOT NULL AS has_passkey,u.pin_login_allowed
         FROM users u LEFT JOIN shifts s ON u.shift_id=s.id WHERE u.organization_id=%s
         AND u.role='EMPLOYEE' ORDER BY u.name""",
         "devices": """SELECT id,name,device_code,local_ip,is_active,last_seen_at,
@@ -82,6 +84,22 @@ def boolean(data, key):
     return data[key]
 
 
+def integer(data, key, minimum, maximum, message):
+    raw = data[key]
+    if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+        raise Problem(400, message)
+    if isinstance(raw, str):
+        raw = raw.strip()
+        if not re.fullmatch("[0-9]+", raw):
+            raise Problem(400, message)
+        value = int(raw)
+    else:
+        value = raw
+    if not minimum <= value <= maximum:
+        raise Problem(400, message)
+    return value
+
+
 async def changes(conn, org, resource, data, create):
     fields = {}
     if create or "name" in data:
@@ -93,6 +111,17 @@ async def changes(conn, org, resource, data, create):
     if resource == "employees":
         if create:
             fields["role"] = "EMPLOYEE"
+        if "pin_login_allowed" in data:
+            fields["pin_login_allowed"] = boolean(data, "pin_login_allowed")
+        if "reset_passkey" in data and boolean(data, "reset_passkey"):
+            if create or "pin" not in data:
+                raise Problem(400, "Enter a new 6 digit PIN to reset the passkey.")
+            fields.update(
+                passkey_id=None,
+                passkey_public_key=None,
+                passkey_sign_count=None,
+                passkey_backup_eligible=None,
+            )
         if create or "phone" in data:
             fields["phone"] = phone(data)
         if "shift_id" in data:
@@ -126,7 +155,7 @@ async def changes(conn, org, resource, data, create):
             if not 0 <= fields["late_tolerance_min"] <= 1440:
                 raise Problem(400, "Tolerance must be between 0 and 1440.")
     if not fields:
-        raise Problem(400, "No changes submitted.")
+        raise Problem(400, "No update submitted.")
     return fields
 
 
@@ -159,6 +188,8 @@ async def records(request, conn, user, data):
             if resource == "devices":
                 row.update(device_code=fields["device_code"], secret_key=fields["secret_key"])
             await audit(conn, user, resource + ".create", row["id"])
+            if resource == "employees" and fields.get("pin_login_allowed"):
+                await audit(conn, user, "pin_login.enable", row["id"])
             return reply(row, 201)
         record_id = uid(
             request.path_params.get("id") or data.get("id") or request.query_params.get("id", "")
@@ -184,9 +215,28 @@ async def records(request, conn, user, data):
             values = ()
         else:
             fields = await changes(conn, org, resource, data, False)
+            pin_access_changed = False
+            had_passkey = False
+            if resource == "employees" and (
+                "pin_login_allowed" in fields or "passkey_id" in fields
+            ):
+                previous = await one(
+                    conn,
+                    """SELECT pin_login_allowed, passkey_id IS NOT NULL AS had_passkey
+                    FROM users WHERE organization_id=%s AND id=%s
+                    AND role='EMPLOYEE' FOR UPDATE""",
+                    (org, record_id),
+                )
+                if not previous:
+                    raise Problem(404, "Record not found.")
+                if "pin_login_allowed" in fields:
+                    pin_access_changed = (
+                        previous["pin_login_allowed"] != fields["pin_login_allowed"]
+                    )
+                had_passkey = previous["had_passkey"]
             setters = [sql.SQL("{}=%s").format(sql.Identifier(k)) for k in fields]
             if resource == "employees" and (
-                "pin_hash" in fields or fields.get("is_active") is False
+                "pin_hash" in fields or fields.get("is_active") is False or pin_access_changed
             ):
                 setters.append(sql.SQL("session_version=session_version+1"))
             stmt = sql.SQL("UPDATE {} SET {}").format(table, sql.SQL(",").join(setters))
@@ -194,6 +244,12 @@ async def records(request, conn, user, data):
         result = await conn.execute(stmt + where, (*values, org, record_id))
         if not result.rowcount:
             raise Problem(404, "Record not found.")
+        if resource == "employees" and method == "PATCH":
+            if "passkey_id" in fields and had_passkey:
+                await audit(conn, user, "passkey.reset", record_id)
+            if pin_access_changed:
+                event = "pin_login.enable" if fields["pin_login_allowed"] else "pin_login.disable"
+                await audit(conn, user, event, record_id)
         action = (
             "delete" if method == "DELETE" else "reset_pin" if "pin_hash" in fields else "update"
         )
@@ -286,6 +342,7 @@ async def update_settings(request, conn, user, data):
         org = await one(
             conn, "SELECT * FROM organizations WHERE id=%s FOR UPDATE", (user["organization_id"],)
         )
+        before = dict(org)
         try:
             org["name"], org["slug"], org["timezone"] = branch_details(
                 data.get("name", org["name"]),
@@ -297,6 +354,26 @@ async def update_settings(request, conn, user, data):
         for key in ("telegram_notify_enabled", "telegram_send_selfie"):
             if key in data:
                 org[key] = boolean(data, key)
+        selfie_changed = False
+        if "selfie_required" in data:
+            if user["role"] != "SUPER_ADMIN":
+                raise Problem(403, "Only a Super Admin can change the selfie requirement.")
+            value = boolean(data, "selfie_required")
+            selfie_changed = value != org["selfie_required"]
+            org["selfie_required"] = value
+        scan_expiry_changed = False
+        if "scan_expiry_minutes" in data:
+            if user["role"] != "SUPER_ADMIN":
+                raise Problem(403, "Only a Super Admin can change the QR scan expiry.")
+            value = integer(
+                data,
+                "scan_expiry_minutes",
+                1,
+                30,
+                "Scan expiry must be between 1 and 30 minutes.",
+            )
+            scan_expiry_changed = value != org["scan_expiry_minutes"]
+            org["scan_expiry_minutes"] = value
         if "telegram_bot_token" in data:
             org["telegram_bot_token_enc"] = (
                 encrypt(field(data, "telegram_bot_token", 180, r"[0-9]+:[A-Za-z0-9_-]+"))
@@ -313,14 +390,38 @@ async def update_settings(request, conn, user, data):
             org["telegram_bot_token_enc"] and org["telegram_chat_id"]
         ):
             raise Problem(400, "Save a bot token and chat ID first.")
-        await conn.execute(
-            """UPDATE organizations SET name=%(name)s,slug=%(slug)s,timezone=%(timezone)s,
-            telegram_bot_token_enc=%(telegram_bot_token_enc)s,telegram_chat_id=%(telegram_chat_id)s,
-            telegram_notify_enabled=%(telegram_notify_enabled)s,telegram_send_selfie=%(telegram_send_selfie)s
-            WHERE id=%(id)s""",
-            org,
+        other_changed = any(
+            org[k] != before[k]
+            for k in (
+                "name",
+                "slug",
+                "timezone",
+                "telegram_bot_token_enc",
+                "telegram_chat_id",
+                "telegram_notify_enabled",
+                "telegram_send_selfie",
+            )
         )
-    await audit(conn, user, "settings.update", org["id"])
+        if selfie_changed or scan_expiry_changed or other_changed:
+            await conn.execute(
+                """UPDATE organizations SET name=%(name)s,slug=%(slug)s,timezone=%(timezone)s,
+                telegram_bot_token_enc=%(telegram_bot_token_enc)s,telegram_chat_id=%(telegram_chat_id)s,
+                telegram_notify_enabled=%(telegram_notify_enabled)s,telegram_send_selfie=%(telegram_send_selfie)s,
+                selfie_required=%(selfie_required)s,scan_expiry_minutes=%(scan_expiry_minutes)s
+                WHERE id=%(id)s""",
+                org,
+            )
+            if selfie_changed:
+                event = (
+                    "selfie_required.enable"
+                    if org["selfie_required"]
+                    else "selfie_required.disable"
+                )
+                await audit(conn, user, event, org["id"])
+            if scan_expiry_changed:
+                await audit(conn, user, "scan_expiry.update", org["id"])
+            if other_changed:
+                await audit(conn, user, "settings.update", org["id"])
     return reply({"ok": True})
 
 
@@ -379,7 +480,7 @@ async def archive_branch(request, conn, user, data):
 
 async def prepare_profile(request, user, data):
     if data.keys() - {"name", "email", "current_password", "password", "confirm_password"}:
-        raise Problem(400, "Check your profile fields.")
+        raise Problem(400, "Check your profile input.")
     name = field(data, "name")
     email = field(data, "email", 255, r"[^@\s]+@[^@\s]+")
     current = field(data, "current_password", 256, strip=False)

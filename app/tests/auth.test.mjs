@@ -109,3 +109,197 @@ test('sign-out returns to the appropriate form', async () => {
     assert.deepEqual(p.trace.redirects,[target]);
   }
 });
+
+const passkeys = readFileSync(new URL('../src/static/js/passkeys.js', import.meta.url), 'utf8');
+
+function phone({
+  supported = true,
+  platformAvailable = true,
+  platformReject = false,
+  canceled = false,
+  expired = false,
+  expireDuringCreate = false,
+  failed = false,
+  selfieRequired = false
+} = {}) {
+  const events = {};
+  const calls = [];
+  const scan = 'a'.repeat(32);
+  let clock = 1000;
+  const element = name => ({
+    hidden: true, dataset: {}, focus() {},
+    addEventListener(type, action) { events[name + ':' + type] = action; }
+  });
+  const login = element('login'), create = element('create'), pin = element('pin');
+  const status = element('status'), submit = element('submit');
+  const form = {...element('form'), hidden: false, elements: {scan: {value: scan}},
+    querySelector: () => submit};
+  const challenge = '-_8';
+  login.dataset.options = JSON.stringify({challenge, rpId: 'example.org', userVerification: 'required'});
+  pin.open = true;
+  pin.hidden = false;
+  const dom = {'#employee-login': form, '#passkey': login, '#create-passkey': create,
+    '#pin-access': pin, '#passkey-status': status};
+  const PublicKeyCredential = supported
+    ? {
+        isUserVerifyingPlatformAuthenticatorAvailable: () =>
+          platformReject ? Promise.reject(new Error('blocked')) : Promise.resolve(platformAvailable)
+      }
+    : undefined;
+  function operation(method) {
+    return async ({publicKey}) => {
+      calls.push([method,publicKey]);
+      if (canceled) throw Object.assign(new Error(), {name: 'NotAllowedError'});
+      if (method === 'create' && expireDuringCreate) {
+        clock = 25000;
+        form.hidden = true;
+      }
+      const raw = Uint8Array.of(251,255).buffer;
+      return {id: challenge, type: 'public-key', rawId: raw, response: {
+        clientDataJSON: raw, attestationObject: raw, userHandle: raw,
+        authenticatorData: raw, signature: raw
+      }};
+    };
+  }
+  runInNewContext(passkeys, {
+    atob, btoa, find: sel => dom[sel],
+    serverClock: () => () => clock,
+    loginExpiry: {dataset:{expires:new Date(expired ? 500 : 22000).toISOString(), selfieRequired: String(selfieRequired)}},
+    window: {isSecureContext:true, PublicKeyCredential},
+    navigator: {credentials:{get:operation('get'), create:operation('create')}},
+    send: async (path,method,body) => {
+      calls.push([path,method,body]);
+      if (failed) throw Object.assign(new Error('Scan again.'), {status:401});
+      return {role:'EMPLOYEE'};
+    },
+    finishSignIn: (role,nonce) => calls.push([role,nonce])
+  });
+  return {login, create, pin, status, form, calls, scan,
+    signIn: events['login:click'],
+    enroll: () => events['form:enroll']({detail:{challenge,user:{id:challenge,name:'Alex'}}}),
+    confirm: events['create:click']
+  };
+}
+
+test('passkey sign-in uses binary challenge, no phone or PIN, then checks the session', async () => {
+  const p = phone();
+  assert.equal(p.login.hidden, false);
+  assert.equal(p.pin.open, false);
+  await Promise.all([p.signIn(),p.signIn()]);
+  assert.equal(p.calls.length,3);
+  const [[kind,key], [path,method,data], session] = p.calls;
+  assert.equal(kind,'get');
+  assert.equal(key.userVerification,'required');
+  assert.deepEqual([...key.challenge],[251,255]);
+  assert.equal(key.timeout,21000);
+  assert.equal(path,'/api/auth/employee/passkey/login');
+  assert.equal(method,'POST');
+  assert.deepEqual(Object.keys(data),['scan','credential']);
+  assert.equal(data.credential.response.signature,'-_8');
+  assert.equal(data.credential.response.userHandle,'-_8');
+  assert.equal(data.credential.response.attestationObject,undefined);
+  assert.deepEqual(session,['EMPLOYEE',p.scan]);
+});
+
+test('PIN setup requires another tap to create the platform passkey', async () => {
+  const p = phone();
+  p.enroll();
+  assert.equal(p.calls.length,0);
+  assert.ok(p.pin.hidden && p.login.hidden && !p.create.hidden);
+  await p.confirm();
+  assert.equal(p.calls[0][0], 'create');
+  assert.deepEqual([...p.calls[0][1].user.id],[251,255]);
+  assert.equal(p.calls[1][0], '/api/auth/employee/passkey/register');
+  assert.equal(p.calls[1][2].credential.response.attestationObject,'-_8');
+  assert.equal(p.calls[1][2].credential.response.signature,undefined);
+  assert.deepEqual(p.calls[2],['EMPLOYEE',p.scan]);
+});
+
+test('unavailable, canceled, failed and expired passkeys never silently sign in', async () => {
+  const old = phone({supported:false});
+  assert.ok(old.login.hidden && old.pin.open && !old.pin.hidden);
+  assert.match(old.status.textContent,/Safari.*Chrome/);
+  old.enroll();
+  assert.ok(old.create.hidden && old.calls.length === 0);
+  const expired = phone({expired:true});
+  await expired.signIn();
+  assert.equal(expired.calls.length,0);
+  const cancel = phone({canceled:true});
+  await cancel.signIn();
+  assert.equal(cancel.calls.length,1);
+  assert.ok(!cancel.login.disabled && !cancel.login.hidden);
+  const bad = phone({failed:true});
+  await bad.signIn();
+  assert.equal(bad.calls.length,2);
+  assert.ok(bad.login.hidden && !bad.status.hidden);
+});
+
+test('passkey setup copy adapts to whether the branch requires a selfie', () => {
+  const withoutSelfie = phone({selfieRequired: false});
+  withoutSelfie.enroll();
+  assert.match(withoutSelfie.status.textContent, /confirm attendance/);
+  assert.doesNotMatch(withoutSelfie.status.textContent, /selfie/i);
+  const withSelfie = phone({selfieRequired: true});
+  withSelfie.enroll();
+  assert.match(withSelfie.status.textContent, /take a selfie/);
+});
+
+test('missing platform authenticator opens PIN fallback and NotAllowedError explains device requirements', async () => {
+  for (const opts of [{platformAvailable: false}, {platformReject: true}]) {
+    const p = phone(opts);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(p.login.hidden, true);
+    assert.equal(p.pin.open, true);
+    assert.equal(p.status.hidden, false);
+    assert.match(p.status.textContent, /iCloud Keychain.*Google Password Manager/);
+    p.enroll();
+    assert.equal(p.create.hidden, true);
+  }
+  const setupCancel = phone({canceled: true});
+  setupCancel.enroll();
+  await setupCancel.confirm();
+  assert.equal(setupCancel.status.hidden, false);
+  assert.match(setupCancel.status.textContent, /iCloud Keychain|Google Password Manager/);
+  assert.match(setupCancel.status.textContent, /PIN access/);
+});
+
+test('orphaned passkey warning appears when scan expires or server save fails after device creation', async () => {
+  const expiredMidPrompt = phone({expireDuringCreate: true});
+  expiredMidPrompt.enroll();
+  await expiredMidPrompt.confirm();
+  assert.equal(expiredMidPrompt.calls.length, 1);
+  assert.equal(expiredMidPrompt.status.hidden, false);
+  assert.match(expiredMidPrompt.status.textContent, /created a passkey.*expired.*First sign in or PIN access/);
+
+  const failedSave = phone({failed: true});
+  failedSave.enroll();
+  await failedSave.confirm();
+  assert.equal(failedSave.status.hidden, false);
+  assert.match(failedSave.status.textContent, /not saved to Hadirkan.*First sign in or PIN access/);
+});
+
+test('login scan countdown formats multi-minute expiry cleanly', () => {
+  const expiryEl = {
+    dataset: {
+      now: '2026-12-22T12:00:00Z',
+      expires: '2026-12-22T12:05:00Z',
+      selfieRequired: 'false'
+    },
+    textContent: ''
+  };
+  const form = { hidden: false };
+  runInNewContext(source, {
+    URLSearchParams, AbortController,
+    location: { pathname: '/login', search: '', replace() {} },
+    history: { replaceState() {} },
+    window: { addEventListener() {} },
+    document: {
+      addEventListener() {},
+      querySelector: sel => ({ '#login-expiry': expiryEl, form })[sel],
+      body: { append() {} }
+    },
+    setTimeout() {}, clearTimeout() {},
+    fetch: async () => ({ ok: true, json: async () => ({}) })
+  });
+  assert.equal(expiryEl.textContent, 'QR scan expires in 5m 00s. Sign in and confirm attendance.');
+});

@@ -63,7 +63,7 @@
 </aside>
 <main class="desk" id="content" tabindex="-1">
 <header class="head">
-<div class="page-heading"><p class="eyebrow">{% if page == 'admins' %}All Branches{% else %}{{ user.branch_name }}{% if branches|length > 1 %} · <span>{{ user.slug }}</span>{% endif %}{% endif %}</p><h1>{{ title }}</h1></div>
+<div class="page-heading"><p class="eyebrow">{% if page == 'admins' %}Every Branch{% else %}{{ user.branch_name }}{% if branches|length > 1 %} · <span>{{ user.slug }}</span>{% endif %}{% endif %}</p><h1>{{ title }}</h1></div>
 {% block tools %}<span class="sub">{{ now.strftime('%a, %d %b %Y') }}</span>{% endblock %}
 </header>
 {% block content %}{% endblock %}
@@ -71,9 +71,9 @@
 <dialog id="credentials" data-branch-code="{{ user.slug }}" data-lock-backdrop>
 <div class="dialog-head"><h2>Connect Counter</h2></div>
 <p class="login-branch mb-4"><small>Counter branch</small><strong>{{ user.branch_name }}</strong>{{ user.slug }}</p>
-<p class="sub mb-4">Paste this setup into the ESP32 Wi-Fi form. It includes the secret key and will only appear once. Keep it private.</p>
+<p class="sub mb-4">Paste this setup into the ESP32 WiFi form. It includes the secret key and will only appear once. Keep it private.</p>
 <div class="dialog-stack">
-<label>Server and device credentials
+<label>Server and device setup
 <span class="copy-field"><input readonly type="password" name="setup_bundle"><button type="button" class="copy-btn primary" data-copy-field="setup_bundle" data-copy-label="Setup">Copy Setup</button></span>
 </label>
 <label>Device Code

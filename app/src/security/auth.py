@@ -57,6 +57,7 @@ async def current(request, conn):
     user = await one(
         conn,
         """SELECT u.id,u.name,u.email,u.role,u.organization_id,u.session_version,
+        u.pin_login_allowed AND u.passkey_id IS NULL AS reuse_pin_session,
         o.name AS branch_name,o.slug,o.timezone,o.archived_at FROM users u JOIN organizations o ON u.organization_id=o.id
         WHERE u.id=%s AND u.is_active AND u.session_version=%s AND (u.role!='EMPLOYEE' OR o.archived_at IS NULL)""",
         (claims["sub"], claims["v"]),
@@ -95,7 +96,8 @@ async def login(data, admin):
         args = (data["email"],)
     else:
         query = """SELECT u.* FROM users u JOIN organizations o ON o.id=u.organization_id
-        WHERE u.role='EMPLOYEE' AND o.id=%s AND o.archived_at IS NULL AND u.phone=%s AND u.is_active"""
+        WHERE u.role='EMPLOYEE' AND o.id=%s AND o.archived_at IS NULL AND u.phone=%s AND u.is_active
+        AND (u.pin_login_allowed OR u.passkey_id IS NULL)"""
         args = (data["organization_id"], data["phone"])
     async with db.pool.connection() as conn:
         user = await one(conn, query, args)

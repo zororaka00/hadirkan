@@ -1,6 +1,6 @@
 import logging
 from functools import lru_cache
-from ipaddress import ip_network
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -59,6 +59,15 @@ class Settings(BaseSettings):
         if url.scheme != "https" and url.hostname not in ("localhost", "127.0.0.1", "::1"):
             logging.getLogger(__name__).warning(
                 "PUBLIC_ORIGIN needs HTTPS for secure sessions and camera access outside localhost"
+            )
+        try:
+            ip_address(url.hostname)
+        except ValueError:
+            pass
+        else:
+            logging.getLogger(__name__).warning(
+                "PUBLIC_ORIGIN uses an IP address (%s); browsers reject IP addresses for WebAuthn passkeys. Use a domain name or localhost.",
+                url.hostname,
             )
         for network in self.trusted_proxies.split():
             ip_network(network)

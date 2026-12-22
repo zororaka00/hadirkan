@@ -106,7 +106,7 @@ def test_employee_session_expires_at_30_minutes_and_requires_fresh_login(portal,
     ticket["Cookie"] += "; " + cookie.split(";")[0]
     ticket.open()
     expiry = re.search(r'data-session-expires="([^"]+)"', ticket.attendance.text)[1]
-    assert "30 minutes from sign-in" in ticket.attendance.text
+    assert "30 minutes from sign in" in ticket.attendance.text
     submit = "/api/attendance/submit"
     first = c.post(submit, headers=ticket, json_data=frame(ticket))
     assert first.status_code == 201 and not first.headers.get("set-cookie")
@@ -181,6 +181,7 @@ def test_long_employee_cookies_from_previous_release_are_retired(portal, monkeyp
 
 def test_session_ending_during_upload_blocks_recording(portal, monkeypatch):
     c, conn = portal
+    conn.execute("UPDATE organizations SET selfie_required=true")
     employee = login(c, EMP)
     store = attendance_service.backend("local")
     put = store.put

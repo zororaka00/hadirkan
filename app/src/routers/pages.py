@@ -12,6 +12,7 @@ from robyn.templating import JinjaTemplate
 from config import settings
 from db import many, one
 from routers.api_admin import listing
+from security import passkeys
 from security.auth import ADMIN_ROLES, EMPLOYEE_SESSION_MINUTES
 from security.dependencies import Problem, endpoint, redirect
 from security.scans import RESCAN, exchange, require_scan, same_branch
@@ -100,11 +101,12 @@ async def login(request, conn, user, data):
         if same_branch(user, ticket) and user["id"] == ticket["employee_id"]:
             return redirect("/attendance?scan=" + ticket["nonce"])
         raise Problem(403, RESCAN)
-    branch = {k: ticket[k] for k in ("name", "slug", "nonce")}
+    branch = {k: ticket[k] for k in ("name", "slug", "nonce", "selfie_required")}
     return render(
         "auth/login.html",
         title="Employee Login",
         branch=branch,
+        passkey_options=await passkeys.options(conn, ticket),
         expires=ticket["expires_at"].isoformat(),
         now=datetime.now(UTC).isoformat(),
     )
@@ -143,6 +145,7 @@ async def attendance(request, conn, user, data):
         action="CHECK_OUT" if active else "CHECK_IN",
         scan=ticket["nonce"],
         token=token_for_window(ticket["secret_key"], ticket["token_window"]),
+        selfie_required=ticket["selfie_required"],
         expires=ticket["expires_at"].isoformat(),
         now=now.isoformat(),
         shift=shift_info(active["recorded_at"], active, user["timezone"]) if active else None,
@@ -174,7 +177,8 @@ async def admin(request, conn, user, data):
         )
         context["rows"] = await many(
             conn,
-            """SELECT a.id,u.name,a.type,a.late_minutes,a.device_id,a.manual_entry,a.selfie_key IS NOT NULL AS has_photo,
+            """SELECT a.id,u.name,a.type,a.late_minutes,a.device_id,a.manual_entry,
+            a.selfie_key IS NOT NULL AS has_photo,a.selfie_deleted_at IS NOT NULL AS photo_expired,
             a.recorded_at AT TIME ZONE %s AS recorded_at,d.name AS device
             FROM attendances a JOIN users u ON a.user_id=u.id JOIN devices d ON a.device_id=d.id
             WHERE a.organization_id=%s AND a.recorded_at>=%s ORDER BY a.recorded_at DESC,a.id DESC""",
@@ -182,7 +186,7 @@ async def admin(request, conn, user, data):
         )
         if request.headers.get("hx-request") == "true" or request.headers.get("x-dashboard") == "1":
             return render("admin/activity.html", **context)
-    context["branches"] = await branches(conn, user)
+    context["branches"] = await branches(conn, user, include_policy=page == "branches")
     names = Counter(b["name"].lower() for b in context["branches"])
     for branch in context["branches"]:
         branch["label"] = branch["name"]
@@ -250,7 +254,9 @@ async def admin(request, conn, user, data):
         context["org"] = await one(
             conn,
             """SELECT telegram_bot_token_enc IS NOT NULL AS configured,
-            telegram_chat_id,telegram_notify_enabled,telegram_send_selfie FROM organizations WHERE id=%s""",
+            telegram_chat_id,telegram_notify_enabled,telegram_send_selfie,
+            selfie_required,scan_expiry_minutes
+            FROM organizations WHERE id=%s""",
             (org,),
         )
     if page == "reports":

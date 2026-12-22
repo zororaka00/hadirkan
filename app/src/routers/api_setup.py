@@ -28,7 +28,7 @@ async def setup(request, conn, user, data):
     ):
         raise Problem(403, "Check the setup token.")
     if data.get("password") != data.get("confirm_password"):
-        raise Problem(400, "Passwords do not match.")
+        raise Problem(400, "Password does not match.")
     try:
         async with limit:
             details = await asyncio.to_thread(

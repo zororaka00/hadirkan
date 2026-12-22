@@ -1,10 +1,10 @@
 {% extends 'admin/layout.html' %}
 {% block content %}
-<section class="panel"><h3>Admin Activity</h3>
-<p class="sub mb-4">Changes recorded for this branch · {{ user.timezone }}</p>
+<section class="panel"><h3>Branch Activity</h3>
+<p class="sub mb-4">Recorded activity for this branch · {{ user.timezone }}</p>
 <form class="history-filters mb-5" method="get">
 <input type="hidden" name="branch" value="{{ user.organization_id }}">
-<label>Search<input type="search" name="search" value="{{ filters.search }}" placeholder="Admin or record ID" maxlength="150"></label>
+<label>Search<input type="search" name="search" value="{{ filters.search }}" placeholder="Name or record ID" maxlength="150"></label>
 <label>Action<select name="action"><option value="">Any Action</option>
 {% for a in actions %}<option value="{{ a.action }}" {% if filters.action==a.action %}selected{% endif %}>{{ a.action.replace('.', ' · ').replace('_', ' ').title() }}</option>{% endfor %}
 </select></label>
@@ -12,13 +12,13 @@
 <div class="action-cell"><button class="primary">Apply</button><a href="{{ branch_query }}" class="button">Reset</a></div>
 </form>
 <div class="scroll table-wrap"><table class="data-table">
-<thead><tr><th>When</th><th>Admin</th><th>Action</th><th>Record ID</th></tr></thead>
+<thead><tr><th>When</th><th>By</th><th>Action</th><th>Record ID</th></tr></thead>
 <tbody>{% for r in entries %}
 <tr data-row><td class="cell-primary" data-label="When">{{ r.stamp.strftime('%d %b %Y · %H:%M') }}</td>
-<td data-label="Admin">{{ r.name or 'Server' }}</td>
+<td data-label="By">{{ r.name or 'Server' }}</td>
 <td data-label="Action">{{ r.action.replace('.', ' · ').replace('_', ' ').title() }}</td>
 <td data-label="Record ID" class="break-all"><small>{{ r.target_id }}</small></td></tr>
-{% else %}<tr><td class="empty-cell" colspan="4">No recorded changes.</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<tr><td class="empty-cell" colspan="4">No recorded activity.</td></tr>{% endfor %}</tbody></table></div>
 <div class="table-pager"><span>Page {{ number }}</span><div class="pager-nav">
 {% if number>1 %}<a class="button" href="?{{ query }}&amp;page={{ number - 1 }}">Prev</a>{% endif %}
 {% if more %}<a class="button" href="?{{ query }}&amp;page={{ number + 1 }}">Next</a>{% endif %}

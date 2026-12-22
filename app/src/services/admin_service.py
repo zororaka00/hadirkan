@@ -26,7 +26,7 @@ async def accounts(conn, owner):
 def account_fields(data, creating):
     accepted = {"name", "email", "password", "confirm_password", "is_active", "branch_ids"}
     if not data or data.keys() - accepted:
-        raise Problem(400, "Check the admin fields.")
+        raise Problem(400, "Check the admin input.")
     fields = {}
     if creating or "name" in data:
         fields["name"] = field(data, "name")
@@ -41,7 +41,7 @@ def account_fields(data, creating):
         if len(password) < 12:
             raise Problem(400, "Use a password with 12 to 256 characters.")
         if password != data.get("confirm_password"):
-            raise Problem(400, "Passwords do not match.")
+            raise Problem(400, "Password does not match.")
     return fields
 
 

@@ -30,7 +30,8 @@ def main():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = str(sock.getsockname()[1])
-    url = "http://127.0.0.1:" + port
+    url = "http://localhost:" + port
+    probe_url = "http://127.0.0.1:" + port
     password = secrets.token_urlsafe(22)
     with TemporaryDirectory() as tmp, psycopg.connect(dsn, autocommit=True) as conn:
         conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
@@ -63,7 +64,7 @@ def main():
                         if server.poll() is not None:
                             raise RuntimeError("Web process exited")
                         try:
-                            if client.get(url + "/health").status_code == 200:
+                            if client.get(probe_url + "/health").status_code == 200:
                                 break
                         except httpx.ConnectError:
                             pass
@@ -79,7 +80,13 @@ def main():
                         "tests/playwright.config.mjs",
                     ],
                     cwd=ROOT,
-                    env={**os.environ, "SMOKE_URL": url, "SMOKE_PASSWORD": password},
+                    env={
+                        **os.environ,
+                        "SMOKE_URL": url,
+                        "SMOKE_PASSWORD": password,
+                        "SMOKE_DEVICE_CODE": "DEMO-01",
+                        "SMOKE_DEVICE_SECRET": "a" * 32,
+                    },
                     check=True,
                 )
             finally:

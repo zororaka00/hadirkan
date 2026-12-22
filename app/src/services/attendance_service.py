@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hmac
 import logging
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -13,7 +14,7 @@ from config import settings
 from db import many, one
 from security.dependencies import Problem
 from security.scans import require_scan
-from security.totp import verify
+from security.totp import token_for_window
 from services.storage_service import backend
 from services.telegram_service import caption, notify
 
@@ -98,7 +99,11 @@ async def submit(user, token, encoded, request, nonce):
         )
     if not allowed:
         raise Problem(429, "Too many attempts. Wait a minute and scan again.")
-    photo, mime = await asyncio.to_thread(decode, encoded)
+    photo = mime = key = store = None
+    if scan["selfie_required"]:
+        if not encoded:
+            raise Problem(400, "A selfie is required for this branch. Scan the QR sticker again.")
+        photo, mime = await asyncio.to_thread(decode, encoded)
     org_id = user["organization_id"]
     driver = settings().storage_driver
     async with db.pool.connection() as conn:
@@ -109,27 +114,25 @@ async def submit(user, token, encoded, request, nonce):
         )
         now = datetime.now(UTC)
         matches = [
-            (d, w)
+            d
             for d in devices
-            if (w := verify(d["secret_key"], token, int(now.timestamp()))) is not None
+            if hmac.compare_digest(token_for_window(d["secret_key"], scan["token_window"]), token)
         ]
-        if (
-            len(matches) != 1
-            or matches[0][0]["id"] != scan["device_id"]
-            or matches[0][1] != scan["token_window"]
-        ):
+        if len(matches) != 1 or matches[0]["id"] != scan["device_id"]:
             raise Problem(400, "Invalid or expired code. Scan the QR sticker again.")
-        candidate, window = matches[0]
+        candidate, window = matches[0], scan["token_window"]
         if await one(
             conn,
             "SELECT FROM attendances WHERE user_id=%s AND device_id=%s AND token_window=%s",
             (user["id"], candidate["id"], window),
         ):
             raise Problem(409, "Code already used. Scan the QR sticker again.")
-    store = await asyncio.to_thread(backend, driver)
-    ext = "jpg" if mime == "image/jpeg" else "webp"
-    key = f"orgs/{org_id}/{now.astimezone(ZoneInfo(user['timezone'])):%Y/%m}/{uuid4()}.{ext}"
-    await store.put(key, photo, mime)
+    if photo is not None:
+        store = await asyncio.to_thread(backend, driver)
+        ext = "jpg" if mime == "image/jpeg" else "webp"
+        key = f"orgs/{org_id}/{now.astimezone(ZoneInfo(user['timezone'])):%Y/%m}/{uuid4()}.{ext}"
+        await store.put(key, photo, mime)
+    discard_key = None
     try:
         async with db.pool.connection() as conn, conn.transaction():
             org = await one(
@@ -146,6 +149,14 @@ async def submit(user, token, encoded, request, nonce):
             )
             if not org or not shift:
                 raise Problem(401, "Please sign in again.")
+            if org["selfie_required"] and photo is None:
+                raise Problem(
+                    400, "A selfie is required for this branch. Scan the QR sticker again."
+                )
+            saved_key = key if org["selfie_required"] else None
+            saved_mime = mime if saved_key else "image/jpeg"
+            if key and not saved_key:
+                discard_key = key
             device = await one(
                 conn,
                 """SELECT id,name FROM devices WHERE id=%s AND organization_id=%s
@@ -191,8 +202,8 @@ async def submit(user, token, encoded, request, nonce):
                     late > 0,
                     late,
                     driver,
-                    key,
-                    mime,
+                    saved_key,
+                    saved_mime,
                     window,
                     (request.headers.get("user-agent") or "")[:512],
                 ),
@@ -200,20 +211,31 @@ async def submit(user, token, encoded, request, nonce):
             if not row:
                 raise Problem(409, "Code already used. Scan the QR sticker again.")
     except (Exception, asyncio.CancelledError):
-        try:
-            # If commit acknowledgement was lost, never delete a referenced image.
-            async with db.pool.connection() as conn:
-                linked = await one(
-                    conn,
-                    "SELECT 1 FROM attendances WHERE user_id=%s AND device_id=%s AND token_window=%s AND selfie_key=%s",
-                    (user["id"], candidate["id"], window, key),
-                )
-            if not linked:
-                await store.delete(key)
-        except Exception:
-            logging.getLogger(__name__).warning("Could not clean up pending selfie %s", key)
+        if key and store:
+            try:
+                # If commit acknowledgement was lost, never delete a referenced image.
+                async with db.pool.connection() as conn:
+                    linked = await one(
+                        conn,
+                        "SELECT 1 FROM attendances WHERE user_id=%s AND device_id=%s AND token_window=%s AND selfie_key=%s",
+                        (user["id"], candidate["id"], window, key),
+                    )
+                if not linked:
+                    await store.delete(key)
+            except Exception:
+                logging.getLogger(__name__).warning("Could not clean up pending selfie %s", key)
         raise
-    notify(org, caption(kind, org["name"], user["name"], local, device["name"], late), photo, mime)
+    if discard_key and store:
+        try:
+            await store.delete(discard_key)
+        except Exception:
+            logging.getLogger(__name__).warning("Could not clean up unused selfie %s", discard_key)
+    notify(
+        org,
+        caption(kind, org["name"], user["name"], local, device["name"], late),
+        photo if saved_key else None,
+        saved_mime,
+    )
     return {
         "id": row["id"],
         "type": kind,

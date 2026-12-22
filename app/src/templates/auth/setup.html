@@ -7,7 +7,7 @@
 <div>
 <p class="eyebrow">Initial Setup</p>
 <h1>Set up your<br>workspace.</h1>
-<p>As Super Admin, you can manage every branch and choose which ones each admin can open.</p>
+<p>As Super Admin, you can manage every branch and choose which branch each admin can open.</p>
 </div>
 <small>This page will close after the first administrator account is created.</small>
 </section>
@@ -15,7 +15,7 @@
 <div class="w-full max-w-lg mx-auto auth-card">
 <p class="eyebrow">Hadirkan Setup</p>
 <h2>Create Workspace</h2>
-<p class="sub">Create your main branch and Super Admin account. Adding other admins is optional.</p>
+<p class="sub">Create your main branch and Super Admin account. Adding another admin is optional.</p>
 <form method="post" data-api="/api/setup">
 {{ branch_fields(zones, 'Asia/Jakarta') }}
 <label>Owner Name<input name="owner_name" autocomplete="name" maxlength="150" required></label>

@@ -19,6 +19,8 @@ def allow(request):
         group, maximum = "setup", 20
     elif path in ("/api/auth/logout", "/api/auth/session"):
         group, maximum = "session", 180
+    elif path.startswith("/api/auth/employee/passkey/"):
+        group, maximum = "passkey", 240
     elif path.startswith("/api/auth/") or path == "/api/admin/account":
         group, maximum = "auth", 60
     else:

@@ -31,7 +31,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run ruff check . && uv run ruff format --check .
       - run: npm ci --ignore-scripts && npm run build
-      - run: node --check src/static/js/core.js && node --check src/static/js/admin.js && node --check src/static/js/camera.js
+      - run: node --check src/static/js/core.js && node --check src/static/js/admin.js && node --check src/static/js/camera.js && node --check src/static/js/passkeys.js
       - run: node --test tests/camera.test.mjs tests/auth.test.mjs tests/ui.test.mjs
       - run: uv run pytest -q
       - run: npx playwright install --with-deps chromium --only-shell

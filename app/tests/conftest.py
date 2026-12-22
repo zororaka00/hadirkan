@@ -76,6 +76,8 @@ def portal(empty_portal):
 
     client, conn = empty_portal
     seed(conn, ADMIN["password"], EMP["pin"], DEVICE_KEY)
+    # Existing PIN/session tests exercise the explicitly enabled fallback.
+    conn.execute("UPDATE users SET pin_login_allowed=true WHERE role='EMPLOYEE'")
     seed(conn, ADMIN["password"], None, None, slug="second", email="second@example.test")
     return client, conn
 

@@ -4,7 +4,7 @@
 {% block content %}
 <section class="panel">
 <h3>Account Access</h3>
-<p class="sub mb-5">You manage every branch as Super Admin. Other admins can only open the branches you assign.</p>
+<p class="sub mb-5">You manage every branch as Super Admin. Another admin can only open each branch you assign.</p>
 <div class="table-box" data-table="admins" data-filter-multi="branch" data-default-size="10">
 <div class="table-controls">
 <label class="table-search"><span class="sr-only">Search admin</span><input type="search" data-table-search placeholder="Search name or email"></label>
@@ -29,7 +29,7 @@
 <td data-label="Account" class="cell-primary cell-counter account-name"><span class="cell-title">{{ account.name }}</span><span class="cell-sub">{{ account.email }}</span></td>
 <td data-label="Role"><span class="{{ 'owner-role' if own else '' }}">{{ 'Super Admin' if own else 'Admin' }}</span></td>
 <td data-label="Branch Access"><div class="branch-tags">
-{% if own %}<span class="meta-chip ok">All branches</span>
+{% if own %}<span class="meta-chip ok">Every branch</span>
 {% else %}{% for b in branches if b.id in account.membership %}<span class="meta-chip">{{ b.label }}</span>{% endfor %}
 {% for b in archived if b.id in account.membership %}<span class="meta-chip">{{ b.name }} · Archived</span>{% endfor %}{% endif %}
 </div></td>
@@ -72,11 +72,11 @@
 {% for b in archived %}<label class="check" data-archived-access hidden><input type="checkbox" name="branch_ids" value="{{ b.id }}"><span>{{ b.name }} · Archived</span><small>{{ b.slug }}</small></label>{% endfor %}
 <p class="sub" data-branch-empty hidden>No matching branch found.</p>
 </div>
-<small>New branches need a separate assignment.</small>
+<small>A new branch needs a separate assignment.</small>
 </fieldset>
 <div>
 <label class="check"><input type="checkbox" name="is_active" checked> Active account</label>
-<small data-edit-hint hidden>Saving changes signs this admin out. Clear the checkbox to block login.</small>
+<small data-edit-hint hidden>Saving an update signs this admin out. Clear the checkbox to block login.</small>
 </div>
 <div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save Admin</button></div>
 </form></dialog>

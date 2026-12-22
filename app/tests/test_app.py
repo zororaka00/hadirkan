@@ -210,9 +210,10 @@ def test_secure_cookie_and_dashboard(portal, monkeypatch, origin):
 
 def test_attendance(portal):
     c, conn = portal
-    employee = login(c, EMP)
     admin = login(c, ADMIN)
     second = login(c, {**ADMIN, "email": "second@example.test"})
+    assert c.patch(API + "settings", json_data={"selfie_required": True}, headers=admin).ok
+    employee = login(c, EMP)
     output = BytesIO()
     Image.new("RGB", (120, 120), "green").save(output, "JPEG")
     data = {
@@ -336,6 +337,7 @@ def test_rollback_and_backend_switch(portal, monkeypatch):
 
     client, conn = portal
     admin = login(client, ADMIN)
+    assert client.patch(API + "settings", json_data={"selfie_required": True}, headers=admin).ok
     employee = login(client, EMP)
     output = BytesIO()
     Image.new("RGB", (200, 200), "blue").save(output, "WEBP")
@@ -556,7 +558,7 @@ def test_branch_data_and_employee_attendance(portal):
         assert c.get(API + resource, **tab).json() == []
         assert c.get(API + resource, headers=admin).json()
     shift = c.get(API + "shifts", headers=admin).json()[0]["id"]
-    person = {"name": "Dewi", "phone": EMP["phone"], "pin": "654321"}
+    person = {"name": "Dewi", "phone": EMP["phone"], "pin": "654321", "pin_login_allowed": True}
     invalid = c.post(API + "employees", json_data={**person, "shift_id": shift}, **tab)
     assert invalid.status_code == 400
     hours = {"name": "Day", "start_time": "08:00", "end_time": "16:00"}
@@ -566,14 +568,18 @@ def test_branch_data_and_employee_attendance(portal):
     assert c.delete(API + "employees/" + uid, headers=admin).status_code == 404
     assert c.get(API + "employees", headers=admin).json()[0]["name"] == "Alex Rivera"
     assert c.get(API + "employees", **tab).json()[0]["name"] == "Dewi"
-    update = {"name": "East", "telegram_chat_id": "789", "timezone": "Asia/Makassar"}
+    update = {
+        "name": "East",
+        "telegram_chat_id": "789",
+        "timezone": "Asia/Makassar",
+        "selfie_required": True,
+    }
     assert c.patch(API + "settings", json_data=update, **tab).ok
     assert 'value="789"' in c.get("/admin/settings", **tab).text
     assert 'value="789"' not in c.get("/admin/settings", headers=admin).text
-    assert (
-        conn.execute("SELECT timezone FROM organizations WHERE slug='main-street'").fetchone()[0]
-        == "UTC"
-    )
+    assert conn.execute(
+        "SELECT timezone,selfie_required FROM organizations WHERE slug='main-street'"
+    ).fetchone() == ("UTC", False)
     counter = {"name": "East Gate", "local_ip": "192.168.1.42"}
     device = c.post(API + "devices", json_data=counter, **tab).json()
     path = API + "devices/" + device["id"]
@@ -818,10 +824,10 @@ def test_rollback_never_promotes_assigned_admin(delegated):
     c, conn, owner, admin_id, _ = delegated
     assert c.patch(ADMINS + "/" + admin_id, headers=owner, json_data={"is_active": False}).ok
     with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove operations"):
-        migrate(conn, "down", 2)
+        migrate(conn, "down", 5)
     # Isolate the older rollback guard independently of 0006 audit history.
     with conn.transaction(force_rollback=True):
         conn.execute("DELETE FROM audit_logs")
         with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove admin roles"):
-            migrate(conn, "down", 3)
+            migrate(conn, "down", 6)
     assert c.get(ADMINS, headers=owner).json()[1]["role"] == "ADMIN"

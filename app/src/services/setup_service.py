@@ -46,7 +46,7 @@ def branch_details(name, slug, timezone):
 def workspace_details(name, slug, email, password, timezone):
     name, slug, timezone = branch_details(name, slug, timezone)
     if any(not isinstance(v, str) or "\0" in v for v in (email, password)):
-        raise ValueError("Fill in all owner details.")
+        raise ValueError("Fill in all owner info.")
     email = email.strip()
     if len(email) > 255 or not re.fullmatch(r"[^@\s]+@[^@\s]+", email):
         raise ValueError("Provide a valid owner email.")

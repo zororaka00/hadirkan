@@ -1,12 +1,13 @@
 {% extends 'base.html' %}
 {% from '_macros.html' import secret_toggle %}
+{% block head %}<script defer src="{{ asset('js/passkeys.js') }}"></script>{% endblock %}
 {% block body %}
 <main class="login">
 <section class="intro">
 {{ logo() }}
 <div><div class="clockart" aria-hidden="true"><span></span></div>
 <h1>One tap.<br>Shift started.</h1>
-<p>Connect to your workplace Wi-Fi, scan the counter sticker, and take a quick selfie.</p></div>
+<p>Connect to your workplace WiFi, scan the counter sticker, and {{ 'take a quick selfie' if branch.selfie_required else 'confirm your shift' }}.</p></div>
 <small>Attendance without GPS tracking</small>
 </section>
 <section class="entry">
@@ -14,13 +15,25 @@
 <p class="eyebrow">Employee Login</p>
 <h2>Welcome back</h2>
 <p class="login-branch"><small>Counter branch</small><strong>{{ branch.name }}</strong>{{ branch.slug }}</p>
-<p class="sub mt-3">Your session lasts <strong>{{ employee_session_minutes }} minutes</strong> from sign-in. After that, scan the QR again and enter your phone number and PIN.</p>
-<p class="sub mt-3" id="login-expiry" data-expires="{{ expires }}" data-now="{{ now }}"></p>
-<form method="post" data-api="/api/auth/employee/login">
+<p class="sub mt-3">Confirm each scan with your passkey. Your activity stays visible for up to <strong>{{ employee_session_minutes }} minutes</strong> after sign in.</p>
+<p class="sub mt-3" id="login-expiry" data-expires="{{ expires }}" data-now="{{ now }}" data-selfie-required="{{ 'true' if branch.selfie_required else 'false' }}"></p>
+<p class="sub mt-3" id="passkey-status" role="status" hidden></p>
+<form method="post" id="employee-login" data-api="/api/auth/employee/login">
 <input type="hidden" name="scan" value="{{ branch.nonce }}">
+<button type="button" class="primary" id="passkey" data-options='{{ passkey_options|tojson }}' hidden>
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="4"/><path d="M2 21v-2a6 6 0 0 1 10-4.5M18 13v8m0-3h2"/><circle cx="18" cy="10" r="3"/></svg>
+Sign in with a passkey
+</button>
+<button type="button" class="primary" id="create-passkey" hidden>Create passkey</button>
+<details id="pin-access" open>
+<summary>First sign in or PIN access</summary>
+<div class="dialog-stack mt-3">
+<small>Enter your phone number and PIN to set up a passkey. PIN only login requires approval from your workplace.</small>
 <label>Phone Number<input type="tel" name="phone" placeholder="Your phone number" autocomplete="tel" required></label>
 <label>6 Digit PIN<span class="secret-field"><input type="password" inputmode="numeric" pattern="[0-9]{6}" name="pin" maxlength="6" autocomplete="current-password" placeholder="••••••" required>{{ secret_toggle('Show PIN') }}</span></label>
-<button class="primary">Sign In <span aria-hidden="true">→</span></button>
+<button type="submit">Continue with PIN <span aria-hidden="true">→</span></button>
+</div>
+</details>
 </form>
 </div></section></main>
 {% endblock %}

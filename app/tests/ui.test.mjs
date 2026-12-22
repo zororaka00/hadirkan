@@ -421,7 +421,7 @@ test('custom top-center toast renders variants, caps stack, dismisses, and resto
   root.append(host);
 
   const app = mountApp(root, '/admin/settings', {
-    storage: { hadirkan_toast: JSON.stringify({ text: 'Settings saved.', type: 'success' }) }
+    storage: { hadirkan_toast: JSON.stringify({ text: 'Setting saved.', type: 'success' }) }
   });
 
   // Flash toast consumed automatically on mount
@@ -727,4 +727,22 @@ test('HTML upstream failures, session expiry and timeouts give actionable feedba
   const result = ctx.send('/api/admin/settings');
   timers.at(-1).fn();
   await assert.rejects(result,/timed out/);
+});
+
+test('disabled checkboxes are omitted when submitting admin settings forms', async () => {
+  const form = makeEl('form', { dataset: { api: '/api/admin/settings', method: 'PATCH' } });
+  const enabled = makeEl('input', { type: 'checkbox', name: 'telegram_notify_enabled' });
+  enabled.checked = true;
+  const disabled = makeEl('input', { type: 'checkbox', name: 'telegram_send_selfie', disabled: true });
+  disabled.checked = true;
+  form.append(enabled, disabled);
+  const sent = [];
+  const app = mountApp(form, '/admin/settings', {
+    fetch: async (url, opts) => {
+      sent.push([url, opts.method, JSON.parse(opts.body)]);
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+  });
+  await app.emit('submit', { target: form, preventDefault() {} });
+  assert.deepEqual(sent, [['/api/admin/settings', 'PATCH', { telegram_notify_enabled: true }]]);
 });
