@@ -120,6 +120,7 @@ function phone({
   expired = false,
   expireDuringCreate = false,
   failed = false,
+  retryOptions = null,
   selfieRequired = false
 } = {}) {
   const events = {};
@@ -169,7 +170,13 @@ function phone({
     navigator: {credentials:{get:operation('get'), create:operation('create')}},
     send: async (path,method,body) => {
       calls.push([path,method,body]);
-      if (failed) throw Object.assign(new Error('Scan again.'), {status:401});
+      if (path === '/api/auth/employee/passkey/options') {
+        if (retryOptions) return {options: retryOptions};
+        throw Object.assign(new Error('Scan again.'), {status:403});
+      }
+      if (failed && (typeof failed === 'function' ? failed(calls.length) : true)) {
+        throw Object.assign(new Error('Scan again.'), {status:401});
+      }
       return {role:'EMPLOYEE'};
     },
     finishSignIn: (role,nonce) => calls.push([role,nonce])
@@ -230,8 +237,19 @@ test('unavailable, canceled, failed and expired passkeys never silently sign in'
   assert.ok(!cancel.login.disabled && !cancel.login.hidden);
   const bad = phone({failed:true});
   await bad.signIn();
-  assert.equal(bad.calls.length,2);
+  assert.equal(bad.calls.length,3);
+  assert.equal(bad.calls[2][0],'/api/auth/employee/passkey/options');
   assert.ok(bad.login.hidden && !bad.status.hidden);
+
+  const retryable = phone({
+    failed: count => count === 2,
+    retryOptions: {challenge: 'AQID', rpId: 'example.org', userVerification: 'required'}
+  });
+  await retryable.signIn();
+  assert.equal(retryable.login.hidden, false);
+  assert.equal(JSON.parse(retryable.login.dataset.options).challenge, 'AQID');
+  await retryable.signIn();
+  assert.deepEqual(retryable.calls.at(-1), ['EMPLOYEE', retryable.scan]);
 });
 
 test('passkey setup copy adapts to whether the branch requires a selfie', () => {

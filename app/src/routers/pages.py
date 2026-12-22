@@ -1,9 +1,8 @@
 from collections import Counter
 from datetime import UTC, datetime, timedelta
-from functools import lru_cache, wraps
-from hashlib import sha256
+from functools import wraps
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import unquote_plus, urlencode
 from zoneinfo import ZoneInfo, available_timezones
 
 from robyn import Response, SubRouter
@@ -14,7 +13,7 @@ from db import many, one
 from routers.api_admin import listing
 from security import passkeys
 from security.auth import ADMIN_ROLES, EMPLOYEE_SESSION_MINUTES
-from security.dependencies import Problem, endpoint, redirect
+from security.dependencies import Problem, asset, endpoint, redirect
 from security.scans import RESCAN, exchange, require_scan, same_branch
 from security.totp import token_for_window
 from services.admin_service import accounts
@@ -33,12 +32,6 @@ from services.report_service import month_for, monthly
 router = SubRouter()
 templates = JinjaTemplate(str(Path(__file__).resolve().parents[1] / "templates"))
 templates.env.policies["json.dumps_kwargs"] = {"default": str, "sort_keys": True}
-
-
-@lru_cache
-def asset(path):
-    file = Path(__file__).resolve().parents[1] / "static" / path
-    return "/static/" + path + "?v=" + sha256(file.read_bytes()).hexdigest()[:12]
 
 
 templates.env.globals["asset"] = asset
@@ -201,13 +194,43 @@ async def admin(request, conn, user, data):
         )
         context["rows"] = await many(
             conn,
-            """SELECT a.id,u.name,a.type,a.late_minutes,a.device_id,a.manual_entry,
-            a.selfie_key IS NOT NULL AS has_photo,a.selfie_deleted_at IS NOT NULL AS photo_expired,
-            a.recorded_at AT TIME ZONE %s AS recorded_at,d.name AS device
-            FROM attendances a JOIN users u ON a.user_id=u.id JOIN devices d ON a.device_id=d.id
-            WHERE a.organization_id=%s AND a.recorded_at>=%s ORDER BY a.recorded_at DESC,a.id DESC""",
-            (user["timezone"], org, today),
+            """WITH ordered AS (
+                SELECT a.id,a.user_id,a.device_id,a.type,a.recorded_at,a.scheduled_end_at,
+                    a.late_minutes,a.manual_entry,
+                    a.selfie_key IS NOT NULL AS has_photo,
+                    a.selfie_deleted_at IS NOT NULL AS photo_expired,
+                    lead(a.type) OVER seq AS next_type,
+                    lead(a.recorded_at) OVER seq AS next_at
+                FROM attendances a
+                WHERE a.organization_id=%(org)s AND a.recorded_at>=%(since)s
+                WINDOW seq AS (PARTITION BY a.user_id ORDER BY a.recorded_at,a.id)
+            ), classified AS (
+                SELECT *,
+                    type='CHECK_IN'
+                    AND (next_type IS DISTINCT FROM 'CHECK_OUT'
+                         OR next_at>recorded_at+interval '16 hours')
+                    AND (CASE
+                        WHEN scheduled_end_at IS NOT NULL AND recorded_at < scheduled_end_at
+                        THEN LEAST(recorded_at + interval '16 hours', scheduled_end_at + interval '9 hours')
+                        ELSE recorded_at + interval '16 hours'
+                    END) >= now() AS in_progress
+                FROM ordered
+            )
+            SELECT c.id,u.name,c.type,c.late_minutes,c.device_id,c.manual_entry,
+                c.has_photo,c.photo_expired,c.in_progress,
+                c.recorded_at < %(today)s AS prior_day,
+                c.recorded_at AT TIME ZONE %(zone)s AS recorded_at,d.name AS device
+            FROM classified c JOIN users u ON c.user_id=u.id JOIN devices d ON c.device_id=d.id
+            WHERE c.recorded_at>=%(today)s OR c.in_progress
+            ORDER BY c.recorded_at DESC,c.id DESC""",
+            {
+                "org": org,
+                "zone": user["timezone"],
+                "today": today,
+                "since": today - timedelta(hours=16),
+            },
         )
+        context["open_shifts"] = sum(1 for row in context["rows"] if row["in_progress"])
         if request.headers.get("hx-request") == "true" or request.headers.get("x-dashboard") == "1":
             return render("admin/activity.html", **context)
     context["branches"] = await branches(conn, user, include_policy=page == "branches")
@@ -232,8 +255,8 @@ async def admin(request, conn, user, data):
     if page == "audit":
         number = int(request.query_params.get("page", "1"))
         size = int(request.query_params.get("size", "10"))
-        search_term = request.query_params.get("search", "").strip()
-        action = request.query_params.get("action", "")
+        search_term = unquote_plus(request.query_params.get("search", "")).strip()
+        action = unquote_plus(request.query_params.get("action", "")).strip()
         if (
             not 1 <= number <= 10000000
             or size not in (10, 25, 50, 100)
@@ -244,9 +267,10 @@ async def admin(request, conn, user, data):
         entries = await many(
             conn,
             """SELECT l.recorded_at AT TIME ZONE %(zone)s AS stamp,
-            u.name,l.action,l.target_id FROM audit_logs l LEFT JOIN users u ON u.id=l.actor_id
+            u.name,l.action,l.target_id,l.detail FROM audit_logs l LEFT JOIN users u ON u.id=l.actor_id
             WHERE l.organization_id=%(org)s AND (%(action)s='' OR l.action=%(action)s)
               AND (%(term)s='' OR strpos(lower(coalesce(u.name,'Server')),lower(%(term)s))>0
+                OR strpos(lower(coalesce(l.detail,'')),lower(%(term)s))>0
                 OR strpos(l.target_id::text,lower(%(term)s))>0)
             ORDER BY l.recorded_at DESC,l.id DESC LIMIT %(limit)s OFFSET %(offset)s""",
             {

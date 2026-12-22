@@ -65,6 +65,7 @@
     pending(true);
     let sent = false;
     let created = false;
+    let refreshed = false;
     try {
       const options = enrolling ? registration : JSON.parse(login.dataset.options);
       const publicKey = {...options, challenge: decode(options.challenge), timeout: Math.max(1000, deadline - now())};
@@ -93,6 +94,19 @@
       if (sent) {
         if (created) {
           message('Passkey was not saved to Hadirkan. ' + error.message + ' Scan the counter QR again and open First sign in or PIN access to finish setup.');
+        } else if (error.status === 401 && !form.hidden && now() < deadline) {
+          try {
+            const fresh = await send('/api/auth/employee/passkey/options', 'POST', {scan});
+            if (fresh && fresh.options) {
+              login.dataset.options = JSON.stringify(fresh.options);
+              refreshed = true;
+              message(error.message);
+            } else {
+              message(error.message);
+            }
+          } catch {
+            message(error.message);
+          }
         } else {
           message(error.status === 401 || error.status === 403 ? error.message :
             error.message + ' Scan the counter QR again.');
@@ -107,7 +121,7 @@
     } finally {
       pending(false);
       // The server consumes a submitted challenge even when verification fails.
-      if (sent) (enrolling ? create : login).hidden = true;
+      if (sent && !refreshed) (enrolling ? create : login).hidden = true;
     }
   }
 

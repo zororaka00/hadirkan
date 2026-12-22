@@ -57,7 +57,9 @@ async def authenticate(request, conn, user, data):
             raise Problem(403, RESCAN)
         if not account["pin_login_allowed"]:
             return reply({"registration": await passkeys.options(connection, fresh, account)}, 202)
-        await audit(connection, account, "employee.pin_login", account["id"])
+        await audit(
+            connection, account, "employee.pin_login", account["id"], detail=account["name"]
+        )
         return await bind_employee(connection, fresh, account)
 
 
@@ -82,6 +84,15 @@ async def passkey(request, conn, user, data):
             raise Problem(403, RESCAN)
         account = await passkeys.authenticate(conn, scan, credential)
         return await bind_employee(conn, fresh, account)
+
+
+@router.post("/employee/passkey/options")
+@endpoint()
+async def passkey_options(request, conn, user, data):
+    scan = await require_scan(conn, request, data.get("scan"))
+    if scan["employee_id"] or scan["opened"]:
+        raise Problem(403, RESCAN)
+    return reply({"options": await passkeys.options(conn, scan)})
 
 
 router.post("/employee/passkey/register")(passkey)

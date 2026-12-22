@@ -29,7 +29,7 @@
         <p class="sub">Check In {{ done_entry.recorded_at.strftime('%H:%M') }} · Check Out {{ done_entry.checkout_at.strftime('%H:%M') }}</p>
         {% else %}
         <h3>Clock in already recorded</h3>
-        <p class="my-3">You already clocked in today and the 16 hour clock out window has closed. Ask your manager to record your clock out.</p>
+        <p class="my-3">You already clocked in today and the clock out window for this shift has closed. Ask your manager to record your clock out.</p>
         {% endif %}
     </section>
     {% endif %}
@@ -71,7 +71,7 @@
     </section>
 </main>
 <main class="phone" id="session-ended" hidden>
-    <header class="att-head">{{ logo() }}</header>
+    <header class="att-head">{{ logo('/', 'light') }}</header>
     <section class="panel mt-5" role="status">
         <p class="eyebrow">Employee attendance</p>
         <h2>Session ended</h2>

@@ -20,7 +20,7 @@
 <div class="summary-item"><span>Present</span><strong>{{ present_count }}</strong></div>
 <div class="summary-item"><span>Attendance</span><strong>{{ total_days }}</strong></div>
 <div class="summary-item"><span>Late Count</span><strong>{{ total_late }}</strong></div>
-<div class="summary-item"><span>Work Hour</span><strong>{{ '%.2f'|format(total_hours) }}</strong></div>
+<div class="summary-item"><span>Worked Hours</span><strong>{{ '%.2f'|format(total_hours) }}</strong></div>
 </div>
 {% endif %}
 <div class="table-box" data-table="reports" data-filter-multi="status" data-default-size="10">
@@ -38,7 +38,7 @@
 <button type="button" class="quiet table-reset" data-table-reset hidden>Reset</button>
 </div>
 </div>
-<div class="scroll table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Phone</th><th class="num">Attendance</th><th class="num">Late Count</th><th class="num">Late (min)</th><th class="num">Incomplete</th><th class="num">Work Hour</th></tr></thead><tbody>
+<div class="scroll table-wrap"><table class="data-table"><thead><tr><th>Employee</th><th>Phone</th><th class="num">Attendance</th><th class="num">Late Count</th><th class="num">Late (min)</th><th class="num">Incomplete</th><th class="num">Worked Hours</th></tr></thead><tbody>
 {% for r in rows %}
 {% set tags = ['present' if r.attendance_days > 0 else 'absent'] %}
 {% if r.attendance_days > 0 %}{% set tags = tags + ['late' if r.late_count > 0 else 'ontime'] %}{% endif %}
@@ -50,12 +50,12 @@
 <td data-label="Late Count" class="num">{{ r.late_count }}</td>
 <td data-label="Late (min)" class="num">{{ r.late_minutes }}</td>
 <td data-label="Incomplete" class="num">{{ r.incomplete_shifts }}</td>
-<td data-label="Work Hour" class="num">{{ '%.2f'|format(r.worked_hours) }}</td>
+<td data-label="Worked Hours" class="num">{{ '%.2f'|format(r.worked_hours) }}</td>
 </tr>
 {% else %}<tr data-empty-initial><td colspan="7" class="empty-cell">No employee in this branch.</td></tr>{% endfor %}
 <tr data-empty-filtered hidden><td colspan="7" class="empty-cell">No matching record found.</td></tr>
 </tbody></table></div>
 {{ table_pager() }}
 </div>
-<p class="sub mt-3">Incomplete counts any shift still missing a clock out after 16 hours. Work Hour counts each completed shift of up to 16 hours in the month it started. Time zone · {{ user.timezone }}.</p>
+<p class="sub mt-3">Incomplete counts any shift still missing a clock out after its clock out window closes (up to 9 hours after a scheduled shift ends, or 16 hours from clock in). Worked Hours counts each completed shift of up to 16 hours in the month it started. Time zone · {{ user.timezone }}.</p>
 </section>{% endblock %}

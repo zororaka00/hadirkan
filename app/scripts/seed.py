@@ -57,9 +57,13 @@ if __name__ == "__main__":
     parser.add_argument("--owner", action="store_true", help="Create a workspace without demo data")
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         if parser.parse_args().owner:
+            password = getpass("Owner password: ")
+            confirm = getpass("Confirm owner password: ")
+            if password != confirm:
+                raise SystemExit("Password does not match.")
             created = seed(
                 conn,
-                getpass("Owner password: "),
+                password,
                 None,
                 None,
                 input("Workspace name: ").strip(),

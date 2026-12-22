@@ -34,8 +34,22 @@ def test_session_and_request_guards(portal):
         assert result.headers.get("hx-redirect").startswith("/admin/login?next=")
     result = c.get("/admin/history", headers=admin, query_params={"from": "no"})
     assert result.status_code == 400 and result.headers.get("content-type").startswith("text/html")
+    assert 'class="phone"' in result.text and 'class="button primary mt-4"' in result.text
+    assert 'href="/admin/dashboard"' in result.text and "logo-mark.png?v=" in result.text
     assert "script-src 'self'" in result.headers.get("content-security-policy")
     assert result.headers.get("strict-transport-security") and result.headers.get("x-request-id")
+    from security.dependencies import asset
+
+    css_url = asset("css/app.css")
+    path, ver = css_url.split("?v=", 1)
+    cached = c.get(path, query_params={"v": ver})
+    assert cached.status_code == 200
+    assert cached.headers.get("x-content-type-options") == "nosniff"
+    assert cached.headers.get("cache-control") == "public, max-age=31536000, immutable"
+    unversioned = c.get(path)
+    assert unversioned.status_code == 200
+    assert unversioned.headers.get("cache-control") == "public, max-age=3600"
+    assert c.get("/static/../config.py").status_code == 404
     c.same_origin = False
     assert c.post("/api/auth/logout", headers=admin).status_code == 403
     assert c.post("/api/auth/logout", headers={**admin, "Sec-Fetch-Site": "same-origin"}).ok
@@ -62,6 +76,13 @@ def test_ip_limits_only_trust_configured_proxy(empty_portal, monkeypatch):
     assert not throttle.allow(req)
     monkeypatch.setattr(settings(), "trusted_proxies", "10.0.0.1")
     assert throttle.allow(req)
+    # IPv4-mapped IPv6 proxy peers match IPv4 trusted proxy entries.
+    mapped = SimpleNamespace(
+        ip_addr="::ffff:10.0.0.1",
+        url=SimpleNamespace(path="/api/setup"),
+        headers={"x-real-ip": "::ffff:198.51.100.7"},
+    )
+    assert throttle.allow(mapped)
     req.url.path = "/api/devices/heartbeat"
     for _ in range(180):
         assert throttle.allow(req)
@@ -369,6 +390,12 @@ def test_settings_removal_and_redacted_errors(portal, caplog):
         "No recorded activity"
         in c.get("/admin/audit", headers=owner, query_params={"search": "no such person"}).text
     )
+    assert (
+        "Main Street Branch"
+        in c.get(
+            "/admin/audit", headers=owner, query_params={"search": "Main+Street%20Branch"}
+        ).text
+    )
     assert c.get("/admin/audit", headers=owner, query_params={"size": "0"}).status_code == 400
     assert conn.execute(
         "SELECT telegram_bot_token_enc,telegram_notify_enabled FROM organizations WHERE slug='main-street'"
@@ -386,6 +413,30 @@ def test_settings_removal_and_redacted_errors(portal, caplog):
         ).status_code
         == 400
     )
+    for bad_tol in (True, -1, "1.5", "abc"):
+        assert (
+            c.post(
+                API + "shifts",
+                headers=owner,
+                json_data={
+                    "name": "BadTol",
+                    "start_time": "08:00",
+                    "end_time": "16:00",
+                    "late_tolerance_min": bad_tol,
+                },
+            ).status_code
+            == 400
+        )
+    # Deleting a device with attendance history returns a specific 409 message.
+    dev_id = conn.execute("SELECT id FROM devices WHERE device_code='DEMO-01'").fetchone()[0]
+    conn.execute(
+        """INSERT INTO attendances(organization_id,user_id,device_id,type,recorded_at,token_window)
+        SELECT u.organization_id,u.id,%s,'CHECK_IN',now(),999 FROM users u WHERE u.role='EMPLOYEE'""",
+        (dev_id,),
+    )
+    del_dev = c.delete(API + "devices/" + str(dev_id), headers=owner)
+    assert del_dev.status_code == 409
+    assert "attendance history" in del_dev.json()["error"].lower()
     private = "for-log-test-only"
     with patch("routers.pages.search", side_effect=RuntimeError(private)):
         response = c.get("/admin/history", headers=owner)

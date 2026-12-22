@@ -66,11 +66,12 @@ async def assigned_branches(conn, owner, raw, admin_id=None):
     return ids
 
 
-async def audit(conn, user, action, target, org=None):
+async def audit(conn, user, action, target, org=None, detail=None):
+    text = detail.strip()[:600] if isinstance(detail, str) and detail.strip() else None
     await conn.execute(
-        """INSERT INTO audit_logs(organization_id,actor_id,action,target_id)
-        VALUES(%s,%s,%s,%s)""",
-        (org or user["organization_id"], user["id"], action, target),
+        """INSERT INTO audit_logs(organization_id,actor_id,action,target_id,detail)
+        VALUES(%s,%s,%s,%s,%s)""",
+        (org or user["organization_id"], user["id"], action, target, text),
     )
 
 
@@ -141,5 +142,6 @@ async def save_admin(conn, owner, prepared, admin_id=None):
         owner,
         "admin.create" if creating else "admin.reset_password" if password_hash else "admin.update",
         admin_id,
+        detail=f"{account['name']} ({account['email']})",
     )
     return {"id": admin_id}

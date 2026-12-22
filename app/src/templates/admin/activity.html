@@ -9,7 +9,7 @@
 </section>
 <section class="panel">
 <div class="head-inline"><h3>Today Activity</h3><a href="/admin/history?branch={{ user.organization_id }}">View History</a>
-<a class="button" href="/admin/history?branch={{ user.organization_id }}&amp;status=in_progress&amp;from={{ since_yesterday }}">Help Clock Out</a><div class="meta-inline"><span class="live-dot" aria-hidden="true"></span><span class="sub">Auto refresh 30s · {{ user.timezone }}</span></div></div>
+<a class="button" href="/admin/history?branch={{ user.organization_id }}&amp;status=in_progress&amp;from={{ since_yesterday }}">Help Clock Out{% if open_shifts %} <span class="meta-chip ok">{{ open_shifts }}</span>{% endif %}</a><div class="meta-inline"><span class="live-dot" aria-hidden="true"></span><span class="sub">Auto refresh 30s · {{ user.timezone }}</span></div></div>
 <div class="table-box" data-table="activity" data-default-size="10">
 <div class="table-controls">
 <label class="table-search"><span class="sr-only">Search activity</span><input type="search" data-table-search placeholder="Search employee or counter"></label>
@@ -37,8 +37,8 @@
 <tbody>{% for r in rows %}
 <tr data-row data-search="{{ (r.name ~ ' ' ~ r.device ~ ' ' ~ r.type.replace('_',' '))|lower }}" data-action="{{ r.type }}" data-status="{{ 'late' if r.late_minutes else ('ontime' if r.type=='CHECK_IN' else '') }}" data-counter="{{ r.device_id }}">
 <td data-label="Employee" class="cell-primary">{{ r.name }}</td>
-<td data-label="Time">{{ r.recorded_at.strftime('%H:%M') }}</td>
-<td data-label="Action"><span class="action-cell">{{ r.type.replace('_',' ').title() }}{% if r.late_minutes %} <span class="pill">{{ r.late_minutes }} min late</span>{% endif %}</span></td>
+<td data-label="Time">{{ r.recorded_at.strftime('%d %b · %H:%M') if r.prior_day else r.recorded_at.strftime('%H:%M') }}</td>
+<td data-label="Action"><span class="action-cell">{{ r.type.replace('_',' ').title() }}{% if r.prior_day and r.in_progress %} <span class="pill ok">In Progress</span>{% endif %}{% if r.late_minutes %} <span class="pill">{{ r.late_minutes }} min late</span>{% endif %}</span></td>
 <td data-label="Counter">{{ r.device }}</td>
 <td data-label="Selfie" class="cell-actions">{% if r.has_photo %}<button type="button" data-photo="{{ r.id }}" data-photo-name="{{ r.name }}" data-photo-meta="{{ r.type.replace('_',' ').title() }} · {{ r.recorded_at.strftime('%H:%M') }} · {{ r.device }}">View</button>{% elif r.manual_entry %}Manual{% elif r.photo_expired %}Expired{% else %}No selfie{% endif %}</td>
 </tr>

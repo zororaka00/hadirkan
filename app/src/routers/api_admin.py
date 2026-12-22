@@ -60,7 +60,14 @@ async def add_branch(request, conn, user, data):
     branch = await create_branch(conn, user["id"], details)
     if not branch:
         raise Problem(409, "This branch code is already in use.")
-    await audit(conn, user, "branch.create", branch["id"], branch["id"])
+    await audit(
+        conn,
+        user,
+        "branch.create",
+        branch["id"],
+        branch["id"],
+        detail=f"{branch['name']} ({branch['slug']})",
+    )
     return reply(branch, 201)
 
 
@@ -156,9 +163,13 @@ async def changes(conn, org, resource, data, create):
             if dur is None or dur < 60 or dur > MAX_SHIFT_SECONDS:
                 raise Problem(400, "Shift duration must be between 1 minute and 14 hours.")
         if "late_tolerance_min" in data:
-            fields["late_tolerance_min"] = int(str(data["late_tolerance_min"]))
-            if not 0 <= fields["late_tolerance_min"] <= 1440:
-                raise Problem(400, "Tolerance must be between 0 and 1440.")
+            fields["late_tolerance_min"] = integer(
+                data,
+                "late_tolerance_min",
+                0,
+                1440,
+                "Tolerance must be between 0 and 1440.",
+            )
     if not fields:
         raise Problem(400, "No update submitted.")
     return fields
@@ -192,9 +203,14 @@ async def records(request, conn, user, data):
             row = await one(conn, stmt, tuple(fields.values()))
             if resource == "devices":
                 row.update(device_code=fields["device_code"], secret_key=fields["secret_key"])
-            await audit(conn, user, resource + ".create", row["id"])
+            detail = (
+                f"{fields['name']} ({fields['device_code']})"
+                if resource == "devices"
+                else fields["name"]
+            )
+            await audit(conn, user, resource + ".create", row["id"], detail=detail)
             if resource == "employees" and fields.get("pin_login_allowed"):
-                await audit(conn, user, "pin_login.enable", row["id"])
+                await audit(conn, user, "pin_login.enable", row["id"], detail=fields["name"])
             return reply(row, 201)
         record_id = uid(
             request.path_params.get("id") or data.get("id") or request.query_params.get("id", "")
@@ -230,6 +246,21 @@ async def records(request, conn, user, data):
                     raise Problem(
                         409,
                         "This shift is assigned to staff. Reassign them to another shift before deleting it.",
+                    )
+            if resource == "devices":
+                await one(
+                    conn,
+                    "SELECT id FROM devices WHERE organization_id=%s AND id=%s FOR UPDATE",
+                    (org, record_id),
+                )
+                if await one(
+                    conn,
+                    "SELECT 1 FROM attendances WHERE organization_id=%s AND device_id=%s LIMIT 1",
+                    (org, record_id),
+                ):
+                    raise Problem(
+                        409,
+                        "This device has attendance history. Deactivate it instead.",
                     )
             stmt = sql.SQL("DELETE FROM {}").format(table)
             values = ()
@@ -274,19 +305,29 @@ async def records(request, conn, user, data):
                 setters.append(sql.SQL("session_version=session_version+1"))
             stmt = sql.SQL("UPDATE {} SET {}").format(table, sql.SQL(",").join(setters))
             values = tuple(fields.values())
-        result = await conn.execute(stmt + where, (*values, org, record_id))
-        if not result.rowcount:
+        returning = (
+            sql.SQL(" RETURNING name, device_code")
+            if resource == "devices"
+            else sql.SQL(" RETURNING name")
+        )
+        changed = await one(conn, stmt + where + returning, (*values, org, record_id))
+        if not changed:
             raise Problem(404, "Record not found.")
+        detail = (
+            f"{changed['name']} ({changed['device_code']})"
+            if resource == "devices"
+            else changed["name"]
+        )
         if resource == "employees" and method == "PATCH":
             if "passkey_id" in fields and had_passkey:
-                await audit(conn, user, "passkey.reset", record_id)
+                await audit(conn, user, "passkey.reset", record_id, detail=detail)
             if pin_access_changed:
                 event = "pin_login.enable" if fields["pin_login_allowed"] else "pin_login.disable"
-                await audit(conn, user, event, record_id)
+                await audit(conn, user, event, record_id, detail=detail)
         action = (
             "delete" if method == "DELETE" else "reset_pin" if "pin_hash" in fields else "update"
         )
-        await audit(conn, user, resource + "." + action, record_id)
+        await audit(conn, user, resource + "." + action, record_id, detail=detail)
         return reply({"ok": True})
 
 
@@ -303,13 +344,19 @@ async def rotate(request, conn, user, data):
     row = await one(
         conn,
         """UPDATE devices SET secret_key=%s,last_seen_at=NULL,heartbeat_epoch=0
-        WHERE organization_id=%s AND id=%s RETURNING device_code,secret_key""",
+        WHERE organization_id=%s AND id=%s RETURNING name,device_code,secret_key""",
         (secrets.token_hex(16), user["organization_id"], uid(request.path_params["id"])),
     )
     if not row:
         raise Problem(404, "Unknown device.")
-    await audit(conn, user, "device.rotate", uid(request.path_params["id"]))
-    return reply(row)
+    await audit(
+        conn,
+        user,
+        "device.rotate",
+        uid(request.path_params["id"]),
+        detail=f"{row['name']} ({row['device_code']})",
+    )
+    return reply({"device_code": row["device_code"], "secret_key": row["secret_key"]})
 
 
 @router.get("/devices/:id/qr.svg")
@@ -450,11 +497,17 @@ async def update_settings(request, conn, user, data):
                     if org["selfie_required"]
                     else "selfie_required.disable"
                 )
-                await audit(conn, user, event, org["id"])
+                await audit(conn, user, event, org["id"], detail=org["name"])
             if scan_expiry_changed:
-                await audit(conn, user, "scan_expiry.update", org["id"])
+                await audit(
+                    conn,
+                    user,
+                    "scan_expiry.update",
+                    org["id"],
+                    detail=f"{org['name']} ({org['scan_expiry_minutes']} min)",
+                )
             if other_changed:
-                await audit(conn, user, "settings.update", org["id"])
+                await audit(conn, user, "settings.update", org["id"], detail=org["name"])
     return reply({"ok": True})
 
 
@@ -485,7 +538,7 @@ async def checkout(request, conn, user, data):
 @router.post("/history/:id/void")
 @endpoint("SUPER_ADMIN", detached=True)
 async def void_attendance(request, conn, user, data):
-    return reply(await void_shift(user, uid(request.path_params["id"])))
+    return reply(await void_shift(user, uid(request.path_params["id"]), data))
 
 
 @router.patch("/branches/:id")
@@ -497,7 +550,8 @@ async def archive_branch(request, conn, user, data):
     archived = boolean(data, "archived")
     # Serialize concurrent closures without locking the actor against audit inserts.
     await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (str(user["id"]),))
-    if not await branches(conn, user, target, archived=not archived):
+    found = await branches(conn, user, target, archived=not archived)
+    if not found:
         raise Problem(404, "Branch not found.")
     if archived and len(await branches(conn, user)) <= 1:
         raise Problem(409, "Keep at least one branch open.")
@@ -513,7 +567,14 @@ async def archive_branch(request, conn, user, data):
             (SELECT admin_id FROM admin_branches WHERE organization_id=%s))""",
             (target, user["id"], target),
         )
-    await audit(conn, user, "branch.archive" if archived else "branch.restore", target, target)
+    await audit(
+        conn,
+        user,
+        "branch.archive" if archived else "branch.restore",
+        target,
+        target,
+        detail=f"{found[0]['name']} ({found[0]['slug']})",
+    )
     return reply({"archived": archived})
 
 
@@ -553,5 +614,11 @@ async def account_update(request, conn, user, data):
     )
     if not row:
         raise Problem(401, "Please sign in again.")
-    await audit(conn, user, "account.password" if password_hash else "account.profile", user["id"])
+    await audit(
+        conn,
+        user,
+        "account.password" if password_hash else "account.profile",
+        user["id"],
+        detail=f"{name} ({email})",
+    )
     return reply({"ok": True}, **{"Set-Cookie": session_cookie(row)})

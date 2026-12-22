@@ -46,7 +46,7 @@ async def search(conn, user, params):
     rows = await many(
         conn,
         """WITH ordered AS (
-        SELECT id,user_id,device_id,type,recorded_at,late_minutes,manual_entry,manual_reason,
+        SELECT id,user_id,device_id,type,recorded_at,scheduled_end_at,late_minutes,manual_entry,manual_reason,
             recorded_by,selfie_key IS NOT NULL AS has_photo,
             selfie_deleted_at IS NOT NULL AS photo_expired,
             lead(type) OVER seq AS next_type, lead(recorded_at) OVER seq AS next_at
@@ -55,12 +55,18 @@ async def search(conn, user, params):
           AND (%(employee)s::uuid IS NULL OR user_id=%(employee)s)
         WINDOW seq AS (PARTITION BY user_id ORDER BY recorded_at,id)
     ), paired AS (
-        SELECT *,type='CHECK_IN' AND (next_type IS DISTINCT FROM 'CHECK_OUT' OR
-            next_at>recorded_at+interval '16 hours') AS unpaired
+        SELECT *,
+            type='CHECK_IN' AND (next_type IS DISTINCT FROM 'CHECK_OUT' OR
+                next_at>recorded_at+interval '16 hours') AS unpaired,
+            CASE
+                WHEN scheduled_end_at IS NOT NULL AND recorded_at < scheduled_end_at
+                THEN LEAST(recorded_at + interval '16 hours', scheduled_end_at + interval '9 hours')
+                ELSE recorded_at + interval '16 hours'
+            END AS deadline
         FROM ordered WHERE recorded_at<%(end)s
     ), classified AS (
-        SELECT *, unpaired AND recorded_at+interval '16 hours'>=now() AS in_progress,
-            unpaired AND recorded_at+interval '16 hours'<now() AS incomplete
+        SELECT *, unpaired AND deadline>=now() AS in_progress,
+            unpaired AND deadline<now() AS incomplete
         FROM paired
     ), filtered AS (
         SELECT * FROM classified WHERE (%(device)s::uuid IS NULL OR device_id=%(device)s)
@@ -71,6 +77,7 @@ async def search(conn, user, params):
         SELECT * FROM filtered ORDER BY recorded_at DESC,id DESC LIMIT %(size)s OFFSET %(offset)s
     )
     SELECT t.total,b.id,b.type,b.recorded_at AT TIME ZONE %(zone)s AS recorded_at,
+        LEAST(now(), b.recorded_at + interval '16 hours') AT TIME ZONE %(zone)s AS max_checkout,
         b.late_minutes,b.has_photo,b.photo_expired,b.manual_entry,b.manual_reason,b.in_progress,b.incomplete,u.name,d.name AS device,
         actor.name AS author
     FROM (SELECT count(*) AS total FROM filtered) t LEFT JOIN batch b ON true
@@ -114,7 +121,7 @@ async def correct(conn, user, check_in, data):
     org = user["organization_id"]
     original = await one(
         conn,
-        """SELECT a.user_id,a.recorded_at,a.device_id,a.attendance_date,s.start_time,s.end_time
+        """SELECT a.user_id,a.recorded_at,a.device_id,a.attendance_date,u.name AS employee_name,s.start_time,s.end_time
         FROM attendances a JOIN users u ON u.id=a.user_id LEFT JOIN shifts s ON s.id=u.shift_id
         WHERE a.id=%s AND a.organization_id=%s AND a.type='CHECK_IN' FOR UPDATE OF u""",
         (check_in, org),
@@ -169,23 +176,32 @@ async def correct(conn, user, check_in, data):
         )
     except errors.UniqueViolation as exc:
         raise Problem(409, "This shift is closed or already has a clock out for this day.") from exc
-    await audit(conn, user, "attendance.manual_checkout", row["id"])
+    local_out = stamp.astimezone(ZoneInfo(user["timezone"]))
+    await audit(
+        conn,
+        user,
+        "attendance.manual_checkout",
+        row["id"],
+        detail=f"{original['employee_name']} · {local_out:%d %b %Y %H:%M} · {reason}",
+    )
     return row
 
 
-async def void_shift(user, check_in):
+async def void_shift(user, check_in, data):
+    reason = field(data, "reason", 500)
     org = user["organization_id"]
     photos = []
     async with db.pool.connection() as conn, conn.transaction():
-        if not await one(
+        branch = await one(
             conn,
-            "SELECT id FROM organizations WHERE id=%s AND archived_at IS NULL FOR SHARE",
+            "SELECT id,timezone FROM organizations WHERE id=%s AND archived_at IS NULL FOR SHARE",
             (org,),
-        ):
+        )
+        if not branch:
             raise Problem(404, "Branch not found.")
         original = await one(
             conn,
-            """SELECT a.id,a.user_id,a.recorded_at,a.selfie_storage,a.selfie_key
+            """SELECT a.id,a.user_id,a.recorded_at,a.selfie_storage,a.selfie_key,u.name AS employee_name
             FROM attendances a JOIN users u ON u.id=a.user_id
             WHERE a.id=%s AND a.organization_id=%s AND a.type='CHECK_IN' FOR UPDATE OF u""",
             (check_in, org),
@@ -223,7 +239,15 @@ async def void_shift(user, check_in):
         await conn.execute("DELETE FROM attendances WHERE id=%s", (check_in,))
         if original["selfie_key"]:
             photos.append((original["selfie_storage"], original["selfie_key"]))
-        await audit(conn, user, "attendance.void", check_in)
+        local_start = original["recorded_at"].astimezone(ZoneInfo(branch["timezone"]))
+        scope = " (check in and clock out)" if checkout else " (check in)"
+        await audit(
+            conn,
+            user,
+            "attendance.void",
+            check_in,
+            detail=f"{original['employee_name']} · {local_start:%d %b %Y %H:%M}{scope} · {reason}",
+        )
     for driver, key in photos:
         try:
             store = await asyncio.to_thread(backend, driver)

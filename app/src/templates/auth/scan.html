@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% block body %}
 <main class="phone">
-  <header class="att-head">{{ logo() }}</header>
+  <header class="att-head">{{ logo('/', 'light') }}</header>
   <section class="panel mt-5">
     <p class="eyebrow">Employee attendance</p>
     <h2>Scan at the counter</h2>
@@ -9,5 +9,6 @@
     <p class="my-3">Connect to your workplace WiFi and scan the QR sticker to sign in, clock in, or clock out.</p>
     <p class="sub">Your branch is selected automatically. Use your passkey, or enter your phone number and PIN on your first visit. Each session lasts {{ employee_session_minutes }} minutes.</p>
   </section>
+  <p class="sub text-center mt-4">Administrator? <a href="/admin/login">Admin sign in</a></p>
 </main>
 {% endblock %}

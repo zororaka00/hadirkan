@@ -34,7 +34,7 @@ from security.dependencies import Problem
 from security.scans import RESCAN, require_scan
 from services.admin_service import audit
 
-INVALID = "Passkey not verified. Scan again and choose your account for this branch."
+INVALID = "Passkey not verified. Choose your account for this branch and try again, or scan again."
 ALGORITHMS = [
     COSEAlgorithmIdentifier.ECDSA_SHA_256,
     COSEAlgorithmIdentifier.RSASSA_PKCS1_v1_5_SHA_256,
@@ -165,7 +165,7 @@ async def authenticate(conn, scan, credential):
         args = (credential.raw_id,)
     employee = await one(
         conn,
-        """SELECT id,organization_id,role,session_version,passkey_public_key,
+        """SELECT id,organization_id,name,role,session_version,passkey_public_key,
         passkey_sign_count,passkey_backup_eligible FROM users
         WHERE organization_id=%s AND role='EMPLOYEE' AND is_active
           AND (locked_until IS NULL OR locked_until <= clock_timestamp()) AND """
@@ -189,7 +189,7 @@ async def authenticate(conn, scan, credential):
             ),
         )
         employee["session_version"] += 1
-        await audit(conn, employee, "passkey.register", employee["id"])
+        await audit(conn, employee, "passkey.register", employee["id"], detail=employee["name"])
     elif result.new_sign_count != employee["passkey_sign_count"]:
         await conn.execute(
             "UPDATE users SET passkey_sign_count=%s WHERE id=%s",

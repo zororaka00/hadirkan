@@ -68,23 +68,6 @@
 </header>
 {% block content %}{% endblock %}
 </main></div>
-<dialog id="credentials" data-branch-code="{{ user.slug }}" data-lock-backdrop>
-<div class="dialog-head"><h2>Connect Counter</h2></div>
-<p class="login-branch mb-4"><small>Counter branch</small><strong>{{ user.branch_name }}</strong>{{ user.slug }}</p>
-<p class="sub mb-4">Paste this setup into the ESP32 WiFi form. It includes the secret key and will only appear once. Keep it private.</p>
-<div class="dialog-stack">
-<label>Server and device setup
-<span class="copy-field"><input readonly type="password" name="setup_bundle"><button type="button" class="copy-btn primary" data-copy-field="setup_bundle" data-copy-label="Setup">Copy Setup</button></span>
-</label>
-<label>Device Code
-<span class="copy-field"><input readonly name="device_code"><button type="button" class="copy-btn" data-copy-field="device_code" data-copy-label="Device code">Copy</button></span>
-</label>
-<label>Secret Key
-<span class="copy-field"><input readonly name="secret_key"><button type="button" class="copy-btn" data-copy-field="secret_key" data-copy-label="Secret key">Copy</button></span>
-</label>
-</div>
-<div class="dialog-foot"><button class="primary" data-refresh>Done</button></div>
-</dialog>
 <dialog id="confirm-dialog" class="dialog-confirm" aria-labelledby="confirm-title">
 <div class="dialog-head"><h2 id="confirm-title">Confirm Action</h2>{{ dialog_close('Close confirmation') }}</div>
 <p class="sub" data-confirm-message></p>

@@ -168,6 +168,19 @@ def test_rescan_in_last_seconds_is_capped_at_existing_session_end(portal, monkey
     ).fetchone()[0]
     assert deadline == datetime.fromisoformat(expiry)
 
+    # A PIN-only session with <= 5 seconds left redirects to /login instead of issuing an expired scan.
+    class AlmostExpired(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) - timedelta(minutes=29, seconds=58)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(auth, "datetime", AlmostExpired)
+        near_end = login(c, EMP)
+    fresh = CounterSession(c, session=near_end)
+    assert fresh.destination == "/login?scan=" + fresh.scan
+    assert fresh.page("/login").status_code == 200
+
 
 def test_long_employee_cookies_from_previous_release_are_retired(portal, monkeypatch):
     c, _ = portal

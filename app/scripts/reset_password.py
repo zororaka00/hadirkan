@@ -17,14 +17,14 @@ def reset(conn, email, password, confirm):
         row = conn.execute(
             """UPDATE users SET password_hash=%s,session_version=session_version+1,
             failed_login_attempts=0,locked_until=NULL WHERE lower(email)=lower(%s)
-            AND role IN ('ADMIN','SUPER_ADMIN') RETURNING id,organization_id""",
+            AND role IN ('ADMIN','SUPER_ADMIN') RETURNING id,organization_id,name,email""",
             (encoded, email.strip()),
         ).fetchone()
         if not row:
             raise ValueError("Administrator not found.")
         conn.execute(
-            "INSERT INTO audit_logs(target_id,organization_id,action) VALUES(%s,%s,'account.recovery')",
-            row,
+            "INSERT INTO audit_logs(target_id,organization_id,action,detail) VALUES(%s,%s,'account.recovery',%s)",
+            (row[0], row[1], f"{row[2]} ({row[3]})"),
         )
 
 

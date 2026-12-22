@@ -57,8 +57,8 @@ test('branch, mobile navigation, credentials, history and expired session', asyn
   await page.keyboard.press('Escape');
   await expect(page.locator('#preview')).not.toBeVisible();
   await page.locator('[data-checkout]').click();
-  await page.locator('[name=checkout]').fill(new Date(today.getTime()-3600000).toISOString().slice(0,16));
-  await page.locator('[name=reason]').fill('Verified shift end');
+  await page.locator('#correction [name=checkout]').fill(new Date(today.getTime()-3600000).toISOString().slice(0,16));
+  await page.locator('#correction [name=reason]').fill('Verified shift end');
   await page.locator('#correction button.primary').click();
   await expect(page.locator('table')).toContainText('Verified shift end');
   await expect(page.locator('[data-checkout]')).toHaveCount(0);
@@ -273,6 +273,110 @@ test('employee passkey setup, optional selfie attendance, access filters and pas
     await expect(empPage.locator('#next')).toHaveText('Done Today');
     await expect(empPage.locator('#complete')).toContainText('Attendance complete');
     await expect(empPage.locator('#capture')).toBeHidden();
+  } finally {
+    await empContext.close();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('root scan page, early checkout lock, and super admin void shift with audit detail', async ({page, browser}) => {
+  const errors = [];
+  const watch = target => {
+    target.on('pageerror', e => errors.push(e.message));
+    target.on('console', m => { if (/Content Security Policy/i.test(m.text())) errors.push(m.text()); });
+  };
+  watch(page);
+
+  // 1. Root page uses light logo variant and provides an Admin sign in link.
+  await page.goto('/');
+  await expect(page.locator('header img.brand-mark')).toHaveAttribute('src', /logo-mark\.png\?v=/);
+  await page.getByRole('link', {name: 'Admin sign in'}).click();
+  await expect(page).toHaveURL(/\/admin\/login$/);
+
+  await page.locator('[name=email]').fill('admin@example.test');
+  await page.locator('[name=password]').fill(process.env.SMOKE_PASSWORD);
+  await page.locator('form button.primary').click();
+  await expect(page.locator('h1')).toHaveText('Overview');
+  const visit = label => page.locator('nav').getByText(label, {exact: true}).click();
+
+  // 2. Create an 8-hour shift ending 6 hours from now (always future) and verify duration preview.
+  const now = new Date();
+  const fmt = d => String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0');
+  const startStr = fmt(new Date(now.getTime() - 2 * 3600000));
+  const endStr = fmt(new Date(now.getTime() + 6 * 3600000));
+  await visit('Setting');
+  await page.locator('[data-open=shift]').first().click();
+  const shiftDlg = page.locator('#shift');
+  await shiftDlg.locator('[name=name]').fill('Active Lock Shift');
+  await shiftDlg.locator('[name=start_time]').fill(startStr);
+  await shiftDlg.locator('[name=end_time]').fill(endStr);
+  await expect(shiftDlg.locator('[data-shift-duration]')).toContainText('Duration: 8h 00m');
+  await Promise.all([page.waitForEvent('load'), shiftDlg.locator('button.primary').click()]);
+
+  // 3. Create an employee on that shift with PIN sign in enabled for E2E verification.
+  await visit('Employee');
+  await page.locator('[data-open=employee]').first().click();
+  const empDlg = page.locator('#employee');
+  await empDlg.locator('[name=name]').fill('Budi Locked');
+  await empDlg.locator('[name=phone]').fill('0812999888');
+  await empDlg.locator('[name=shift_id]').selectOption({label: 'Active Lock Shift'});
+  await empDlg.locator('[name=pin]').fill('112233');
+  await empDlg.locator('[name=pin_login_allowed]').check();
+  await Promise.all([page.waitForEvent('load'), empDlg.locator('button.primary').click()]);
+
+  const code = process.env.SMOKE_DEVICE_CODE;
+  const secret = process.env.SMOKE_DEVICE_SECRET;
+  const empContext = await browser.newContext({
+    baseURL: process.env.SMOKE_URL,
+    viewport: {width: 390, height: 844}
+  });
+  try {
+    const empPage = await empContext.newPage();
+    watch(empPage);
+
+    // Clock in cleanly.
+    const w1 = Math.floor(Date.now() / 30000) - 1;
+    await empPage.goto(signedScanUrl(code, secret, w1));
+    await empPage.locator('#pin-access summary').click();
+    await empPage.locator('[name=phone]').fill('0812999888');
+    await empPage.locator('[name=pin]').fill('112233');
+    await Promise.all([
+      empPage.waitForURL(/\/attendance$/),
+      empPage.getByRole('button', {name: /Continue with PIN/}).click()
+    ]);
+    await empPage.locator('#snap').click();
+    await expect(empPage.locator('#success h2')).toContainText('Clocked in');
+    await expect(empPage.locator('#shift')).toBeVisible();
+
+    // Rescan immediately before scheduled end -> self clock out is locked!
+    const w2 = Math.floor(Date.now() / 30000);
+    await empPage.goto(signedScanUrl(code, secret, w2));
+    await expect(empPage).toHaveURL(/\/attendance$/);
+    await expect(empPage.locator('#shift')).toBeVisible();
+    await expect(empPage.locator('#shift-note')).toContainText('Clock out opens when your shift ends');
+    await expect(empPage.locator('#capture')).toBeHidden();
+
+    // 4. Super Admin voids the shift with a reason and verifies Audit Log displays readable detail.
+    await visit('History');
+    await page.locator('select[name=employee]').selectOption({label: 'Budi Locked · 0812999888'});
+    await page.getByRole('button', {name: 'Apply'}).click();
+    await page.locator('[data-void]').first().click();
+    const voidDlg = page.locator('#void-shift');
+    await expect(voidDlg).toBeVisible();
+    await voidDlg.locator('[name=reason]').fill('Accidental counter test scan');
+    await Promise.all([page.waitForEvent('load'), voidDlg.locator('button.danger-solid').click()]);
+    await expect(page.locator('table')).toContainText('No matching attendance');
+
+    await visit('Audit Log');
+    await page.locator('input[name=search]').fill('Accidental counter test scan');
+    await page.getByRole('button', {name: 'Apply'}).click();
+    await expect(page.locator('table')).toContainText('Budi Locked');
+    await expect(page.locator('table')).toContainText('Accidental counter test scan');
+
+    // 5. After voiding, employee can clock in again for today.
+    await empPage.goto(signedScanUrl(code, secret, Math.floor(Date.now() / 30000)));
+    await expect(empPage).toHaveURL(/\/attendance$/);
+    await expect(empPage.locator('#snap')).toContainText('Clock In Now');
   } finally {
     await empContext.close();
   }

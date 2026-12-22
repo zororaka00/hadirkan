@@ -24,14 +24,19 @@ async def monthly(conn, user, month):
     return await many(
         conn,
         """WITH ordered AS (
-        SELECT user_id,recorded_at,attendance_date,type,is_late,late_minutes,
+        SELECT user_id,recorded_at,attendance_date,scheduled_end_at,type,is_late,late_minutes,
         lead(type) OVER seq AS next_type,lead(recorded_at) OVER seq AS checkout
         FROM attendances WHERE organization_id=%s AND recorded_at>=%s
         AND recorded_at < %s::timestamptz + interval '16 hours'
         WINDOW seq AS (PARTITION BY user_id ORDER BY recorded_at,id)
     )
     SELECT u.name,u.phone,CASE WHEN u.is_active THEN 'Active' ELSE 'Inactive' END AS status,
-        count(a.user_id) FILTER (WHERE a.recorded_at+interval '16 hours'<now()
+        count(a.user_id) FILTER (
+            WHERE (CASE
+                WHEN a.scheduled_end_at IS NOT NULL AND a.recorded_at < a.scheduled_end_at
+                THEN LEAST(a.recorded_at + interval '16 hours', a.scheduled_end_at + interval '9 hours')
+                ELSE a.recorded_at + interval '16 hours'
+            END) < now()
             AND (a.next_type IS DISTINCT FROM 'CHECK_OUT'
               OR a.checkout-a.recorded_at>interval '16 hours')) AS incomplete_shifts,
         count(distinct coalesce(a.attendance_date, (a.recorded_at AT TIME ZONE %s)::date)) AS attendance_days,
@@ -40,7 +45,8 @@ async def monthly(conn, user, month):
           FILTER (WHERE next_type='CHECK_OUT' AND a.checkout-a.recorded_at<=interval '16 hours'),0)/3600,2)::float8 AS worked_hours
         FROM users u LEFT JOIN ordered a ON a.user_id=u.id AND a.type='CHECK_IN' AND a.recorded_at<%s
         WHERE u.organization_id=%s AND u.role='EMPLOYEE' AND (u.is_active OR EXISTS(
-            SELECT FROM attendances r WHERE r.user_id=u.id AND r.recorded_at>=%s AND r.recorded_at<%s))
+            SELECT FROM attendances r WHERE r.user_id=u.id AND r.type='CHECK_IN'
+              AND r.recorded_at>=%s AND r.recorded_at<%s))
             GROUP BY u.id ORDER BY u.name,u.id""",
         (
             user["organization_id"],

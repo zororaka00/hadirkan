@@ -50,9 +50,14 @@ async def exchange(conn, params, user):
     ticket = secrets.token_hex(32)
     expiry = now + device["scan_expiry_minutes"] * 60
     # Only PIN-only accounts may reuse a session for another attendance page.
-    employee_id = user["id"] if same_branch(user, device) and user["reuse_pin_session"] else None
+    session_end = int(user["session_expires_at"].timestamp()) if user else 0
+    employee_id = (
+        user["id"]
+        if same_branch(user, device) and user["reuse_pin_session"] and session_end > now + 5
+        else None
+    )
     if employee_id:
-        expiry = min(expiry, int(user["session_expires_at"].timestamp()))
+        expiry = min(expiry, session_end)
     await conn.execute("DELETE FROM counter_scans WHERE expires_at < now() - interval '1 minute'")
     if not await one(
         conn,

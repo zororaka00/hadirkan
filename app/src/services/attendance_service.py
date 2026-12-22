@@ -275,6 +275,24 @@ async def submit(user, token, encoded, request, nonce):
             (user["id"], candidate["id"], window),
         ):
             raise Problem(409, "Code already used. Scan the QR sticker again.")
+        if photo is not None and scan["expected_check_in"]:
+            pending_active = await active_check_in(conn, user["id"], now, user["timezone"])
+            if pending_active and pending_active["id"] == scan["expected_check_in"]:
+                pre_end = resolve_scheduled_end(
+                    pending_active["recorded_at"],
+                    pending_active,
+                    user["timezone"],
+                    scheduled_end_at=pending_active["scheduled_end_at"],
+                    allow_fallback=pending_active["attendance_date"] is None,
+                )
+                if pre_end and now < pre_end.astimezone(UTC):
+                    raise Problem(
+                        409,
+                        f"Clock out opens at {pre_end:%H:%M} ({pre_end:%b %d}). Ask your manager if you need to leave early.",
+                        code="early_checkout",
+                        server_now=now.isoformat(),
+                        scheduled=pre_end.isoformat(),
+                    )
     if photo is not None:
         store = await asyncio.to_thread(backend, driver)
         ext = "jpg" if mime == "image/jpeg" else "webp"
@@ -297,6 +315,10 @@ async def submit(user, token, encoded, request, nonce):
             )
             if not org or not shift:
                 raise Problem(401, "Please sign in again.")
+            # Refresh server time after selfie upload and row lock so checks stay accurate.
+            now = datetime.now(UTC)
+            if now >= user["session_expires_at"]:
+                raise Problem(401, "Your session ended. Scan the counter QR and sign in again.")
             if org["selfie_required"] and photo is None:
                 raise Problem(
                     400, "A selfie is required for this branch. Scan the QR sticker again."
@@ -323,9 +345,6 @@ async def submit(user, token, encoded, request, nonce):
             active = await active_check_in(conn, user["id"], now, org["timezone"])
             if (active["id"] if active else None) != scan["expected_check_in"]:
                 raise Problem(409, "Shift changed. Check your attendance and scan again.")
-            # Uploading the selfie or waiting for a lock can outlast the login.
-            if datetime.now(UTC) >= user["session_expires_at"]:
-                raise Problem(401, "Your session ended. Scan the counter QR and sign in again.")
             kind = "CHECK_OUT" if active else "CHECK_IN"
             today_day = attendance_day(local, shift)
             if kind == "CHECK_OUT":
@@ -341,7 +360,7 @@ async def submit(user, token, encoded, request, nonce):
                         409,
                         f"Clock out opens at {scheduled_end:%H:%M} ({scheduled_end:%b %d}). Ask your manager if you need to leave early.",
                         code="early_checkout",
-                        server_now=datetime.now(UTC).isoformat(),
+                        server_now=now.isoformat(),
                         scheduled=scheduled_end.isoformat(),
                     )
                 if active["attendance_date"] is not None:

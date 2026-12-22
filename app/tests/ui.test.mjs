@@ -51,6 +51,11 @@ function makeEl(tag, opts = {}) {
         if (!el.children.includes(n)) el.children.push(n);
       }
     },
+    replaceChildren(...nodes) {
+      for (const child of el.children) child.parent = null;
+      el.children = [];
+      el.append(...nodes);
+    },
     remove() {
       if (!el.parent) return;
       const i = el.parent.children.indexOf(el);
@@ -117,6 +122,14 @@ function makeEl(tag, opts = {}) {
       if (sel === '[data-confirm-ok]') return 'confirmOk' in el.dataset;
       if (sel === '[data-confirm-cancel]') return 'confirmCancel' in el.dataset;
       if (sel === '[data-dialog-title]') return 'dialogTitle' in el.dataset;
+      if (sel === '[data-zone-search]') return 'zoneSearch' in el.dataset;
+      if (sel === '[data-shift-duration]') return 'shiftDuration' in el.dataset;
+      if (sel === 'select[name="timezone"]') return el.tagName === 'SELECT' && el.name === 'timezone';
+      if (sel === '#correction') return el.id === 'correction';
+      if (sel === '#correction-title') return el.id === 'correction-title';
+      if (sel === '[data-now-option]') return 'nowOption' in el.dataset;
+      if (sel === 'form') return el.tagName === 'FORM';
+      if (sel === 'p') return el.tagName === 'P';
       if (sel === 'tbody tr[data-row]') return el.tagName === 'TR' && 'row' in el.dataset;
       const nameMatch = sel.match(/^\[name="([^"]+)"\]$/);
       if (nameMatch) return el.name === nameMatch[1];
@@ -461,10 +474,14 @@ test('custom confirm dialog replaces native confirm for delete and flashes toast
   root.append(host, confirmDialog, delBtn);
 
   const app = mountApp(root, '/admin/employees');
+  const focused = [];
+  cancelBtn.focus = () => focused.push('cancel');
+  okBtn.focus = () => focused.push('ok');
   const pending = app.emit('click', { target: delBtn });
   assert.equal(confirmDialog.open, true);
   assert.match(msg.textContent, /Siti/);
   assert.equal(okBtn.className, 'danger-solid');
+  assert.deepEqual(focused, ['cancel']);
 
   okBtn.dispatch('click', {});
   await pending;
@@ -472,6 +489,13 @@ test('custom confirm dialog replaces native confirm for delete and flashes toast
   assert.deepEqual(app.requests, [{ url: '/api/admin/employees/e1', method: 'DELETE' }]);
   assert.equal(app.reloads, 1);
   assert.match(app.store.get('hadirkan_toast') || '', /Record deleted/);
+
+  // Non-destructive confirmation still focuses the confirm button.
+  focused.length = 0;
+  const nonDanger = app.ctx.confirmAction({ title: 'Rotate', message: 'Continue?', danger: false });
+  assert.deepEqual(focused, ['ok']);
+  cancelBtn.dispatch('click', {});
+  assert.equal(await nonDanger, false);
 });
 
 test('Copy Setup fills the ESP32 portal without a branch field', async () => {
@@ -489,8 +513,9 @@ test('Copy Setup fills the ESP32 portal without a branch field', async () => {
   await app.emit('click',{target:copy});
   assert.deepEqual(app.copied,[[server,code,secret,'main-street'].join('|')]);
   const portal = readFileSync(new URL('../../firmware/src/setup_html.h',import.meta.url),'utf8');
-  const elements = {server:{},code:{},secret:{}};
-  const fields = {bundle:{form:{elements}},manual:makeEl('details'),status:makeEl('small')};
+  const elements = {server:{},code:{},secret:{},password:{type:'password'}};
+  const showPw = {checked:false};
+  const fields = {bundle:{form:{elements}},manual:makeEl('details'),status:makeEl('small'),'show-pw':showPw};
   runInNewContext(portal.split('<script>')[1].split('</script>')[0],{
     document:{getElementById:key=>fields[key]}
   });
@@ -500,12 +525,20 @@ test('Copy Setup fills the ESP32 portal without a branch field', async () => {
   assert.equal(elements.code.value,code);
   assert.equal(elements.secret.value,secret);
   assert.equal(fields.manual.open,false);
+  assert.equal(fields.status.className,'ok');
   assert.match(fields.status.textContent,/main-street/);
   assert.ok(!fields.status.textContent.includes(secret));
   fields.bundle.value='invalid';
   fields.bundle.oninput();
   assert.equal(fields.manual.open,true);
+  assert.equal(fields.status.className,'err');
   assert.equal(elements.secret.value,'');
+  showPw.checked=true;
+  showPw.onchange();
+  assert.equal(elements.password.type,'text');
+  showPw.checked=false;
+  showPw.onchange();
+  assert.equal(elements.password.type,'password');
 });
 
 test('assisted checkout submits either an actual time or a server time request with a reason', async () => {
@@ -745,4 +778,72 @@ test('disabled checkboxes are omitted when submitting admin settings forms', asy
   });
   await app.emit('submit', { target: form, preventDefault() {} });
   assert.deepEqual(sent, [['/api/admin/settings', 'PATCH', { telegram_notify_enabled: true }]]);
+});
+
+test('correction dialog sets dynamic heading and max attribute, shift duration preview updates, and time zone search filters', async () => {
+  const root = makeEl('body');
+  const dialog = makeEl('dialog', { id: 'correction' });
+  const title = makeEl('h2', { id: 'correction-title', textContent: 'Add Clock Out' });
+  const summary = makeEl('p');
+  const form = makeEl('form');
+  const nowOpt = makeEl('label', { dataset: { nowOption: '' } });
+  const useNow = makeEl('input', { type: 'checkbox', name: 'use_now' });
+  const checkout = makeEl('input', { name: 'checkout' });
+  form.reset = () => {};
+  form.elements = { checkout, use_now: useNow };
+  form.append(nowOpt, useNow, checkout);
+  dialog.append(title, summary, form);
+  const helpBtn = makeEl('button', {
+    dataset: { checkout: 'c1', active: 'yes', start: '2026-12-20T08:00', max: '2026-12-20T17:00', summary: 'Alex' }
+  });
+  const addBtn = makeEl('button', {
+    dataset: { checkout: 'c2', active: 'no', start: '2026-12-19T08:00', max: '2026-12-20T00:00', summary: 'Alex' }
+  });
+
+  const shiftForm = makeEl('form');
+  const startIn = makeEl('input', { name: 'start_time', value: '08:00' });
+  const endIn = makeEl('input', { name: 'end_time', value: '16:00' });
+  const durEl = makeEl('p', { dataset: { shiftDuration: '' }, hidden: true });
+  startIn.form = endIn.form = shiftForm;
+  shiftForm.elements = { start_time: startIn, end_time: endIn };
+  shiftForm.append(startIn, endIn, durEl);
+
+  const tzLabel = makeEl('label');
+  const tzSearch = makeEl('input', { dataset: { zoneSearch: '' }, value: '' });
+  const tzSelect = makeEl('select', { name: 'timezone', value: 'UTC' });
+  for (const z of ['Asia/Jakarta', 'Asia/Makassar', 'UTC']) {
+    tzSelect.append(makeEl('option', { value: z, textContent: z }));
+  }
+  tzLabel.append(tzSearch, tzSelect);
+  root.append(dialog, helpBtn, addBtn, shiftForm, tzLabel);
+
+  const app = mountApp(root, '/admin/history');
+  await app.emit('click', { target: helpBtn });
+  assert.equal(title.textContent, 'Help Clock Out');
+  assert.equal(checkout.min, '2026-12-20T08:00');
+  assert.equal(checkout.max, '2026-12-20T17:00');
+  await app.emit('click', { target: addBtn });
+  assert.equal(title.textContent, 'Add Clock Out');
+  assert.equal(checkout.max, '2026-12-20T00:00');
+
+  await app.emit('input', { target: endIn });
+  assert.equal(durEl.hidden, false);
+  assert.equal(durEl.textContent, 'Duration: 8h 00m');
+  startIn.value = '22:00';
+  endIn.value = '06:00';
+  await app.emit('input', { target: endIn });
+  assert.equal(durEl.textContent, 'Duration: 8h 00m · Overnight');
+  startIn.value = '07:00';
+  endIn.value = '22:00';
+  await app.emit('input', { target: endIn });
+  assert.match(durEl.textContent, /Exceeds 14 hour maximum/);
+  assert.equal(durEl.classList.contains('shift-duration-warn'), true);
+
+  tzSearch.value = 'jakarta';
+  await app.emit('input', { target: tzSearch });
+  assert.deepEqual(tzSelect.children.map(o => o.value), ['Asia/Jakarta']);
+  assert.equal(tzSelect.value, 'Asia/Jakarta');
+  tzSearch.value = '';
+  await app.emit('input', { target: tzSearch });
+  assert.equal(tzSelect.children.length, 3);
 });

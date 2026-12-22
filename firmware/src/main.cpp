@@ -38,10 +38,10 @@ static void provision() {
   web.on("/save", HTTP_POST, []() {
     noStore();
     if (!cfg.save(web)) {
-      web.send(400, "text/plain", "Check your Wi-Fi, network settings, HTTPS origin and device credentials.");
+      web.send(400, "text/plain", "Check your WiFi, network settings, HTTPS origin and device credentials.");
       return;
     }
-    web.send(200, "text/plain", "Saved. Reconnecting to your Wi-Fi network.");
+    web.send(200, "text/plain", "Saved. Reconnecting to your WiFi network.");
     delay(500);
     ESP.restart();
   });

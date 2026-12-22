@@ -108,7 +108,7 @@
     if (time >= deadline) {
       find('#shift-label').textContent = 'Clock out window closed';
       find('#shift-note').textContent = 'Ask your manager to record your actual leaving time.';
-      if (token && !saving) scan('Your 16 hour window has closed. Ask your manager to record your clock out.');
+      if (token && !saving) scan('The clock out window for this shift has closed. Ask your manager to record your clock out.');
       find('#next').textContent = 'Missed Clock Out';
       // Allow a final status update if a manager closed the shift while the tab slept.
       if (time > deadline + 60000) checkIn = '';
@@ -145,7 +145,15 @@
       tick();
     } catch (error) {
       if (error.status === 401) endSession();
-      else if (error.status === 404) {
+      else if (error.status === 404 && error.data?.code === 'shift_expired') {
+        if (error.data.server_now) serverNow = serverClock(error.data.server_now);
+        waitingForShiftEnd = false;
+        find('#shift-label').textContent = 'Clock out window closed';
+        find('#shift-note').textContent = 'Ask your manager to record your actual leaving time.';
+        find('#next').textContent = 'Missed Clock Out';
+        if (token && !saving) scan('The clock out window for this shift has closed. Ask your manager to record your clock out.');
+        checkIn = '';
+      } else if (error.status === 404) {
         checkIn = '';
         waitingForShiftEnd = false;
         completedToday = false;

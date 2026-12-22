@@ -39,7 +39,8 @@ function confirmAction({ title = 'Confirm Action', message = 'Continue with this
     cancel && cancel.addEventListener('click', onCancel);
     dialog.addEventListener('close', onClose);
     dialog.showModal();
-    if (ok && typeof ok.focus === 'function') ok.focus();
+    const focusTarget = danger ? (cancel || ok) : (ok || cancel);
+    if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus();
   });
 }
 
@@ -49,8 +50,46 @@ function saveMessageFor(api, isEdit) {
   if (api.includes('/devices')) return isEdit ? 'Device updated.' : 'Device added.';
   if (api.includes('/shifts')) return isEdit ? 'Shift updated.' : 'Shift added.';
   if (api.endsWith('/checkout')) return 'Manual clock out saved.';
+  if (api.endsWith('/void')) return 'Shift voided.';
   if (api.includes('/settings')) return 'Setting saved.';
   return 'Saved.';
+}
+
+function updateShiftDuration(form) {
+  const preview = form && form.querySelector ? form.querySelector('[data-shift-duration]') : null;
+  if (!preview) return;
+  const start = form.elements?.start_time?.value;
+  const end = form.elements?.end_time?.value;
+  if (!start || !end) {
+    preview.hidden = true;
+    preview.textContent = '';
+    preview.classList?.remove('shift-duration-warn');
+    return;
+  }
+  const parseMin = val => {
+    const parts = val.split(':').map(Number);
+    return parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])
+      ? parts[0] * 60 + parts[1]
+      : NaN;
+  };
+  const sMin = parseMin(start), eMin = parseMin(end);
+  if (!Number.isFinite(sMin) || !Number.isFinite(eMin)) return;
+  const mins = (eMin - sMin + 1440) % 1440;
+  preview.hidden = false;
+  if (mins === 0) {
+    preview.textContent = 'Start and end time must be different.';
+    preview.classList?.add('shift-duration-warn');
+    return;
+  }
+  const h = Math.floor(mins / 60), m = mins % 60;
+  const dur = h + 'h ' + String(m).padStart(2, '0') + 'm';
+  if (mins > 840) {
+    preview.textContent = 'Duration: ' + dur + ' · Exceeds 14 hour maximum.';
+    preview.classList?.add('shift-duration-warn');
+    return;
+  }
+  preview.classList?.remove('shift-duration-warn');
+  preview.textContent = 'Duration: ' + dur + (eMin < sMin ? ' · Overnight' : '');
 }
 
 async function copyFieldValue(button) {
@@ -346,15 +385,15 @@ function rememberFocus(target) {
     return;
   }
   const box = active.closest && active.closest('[data-table]');
-  if (!box) {
-    savedFocus = null;
-    return;
-  }
   savedFocus = {
-    table: box.dataset.table,
-    search: active.matches && active.matches('[data-table-search]'),
+    table: box ? box.dataset.table : '',
+    search: Boolean(active.matches && active.matches('[data-table-search]')),
     filter: active.dataset ? active.dataset.tableFilter : '',
-    size: active.matches && active.matches('[data-table-size]'),
+    size: Boolean(active.matches && active.matches('[data-table-size]')),
+    reset: Boolean(active.matches && active.matches('[data-table-reset]')),
+    page: active.dataset ? active.dataset.tablePage : '',
+    photo: active.dataset ? active.dataset.photo : '',
+    href: active.tagName === 'A' && typeof active.getAttribute === 'function' ? active.getAttribute('href') : '',
     start: typeof active.selectionStart === 'number' ? active.selectionStart : null,
     end: typeof active.selectionEnd === 'number' ? active.selectionEnd : null
   };
@@ -363,17 +402,27 @@ function rememberFocus(target) {
 function restoreFocus(target) {
   initTables(target);
   if (!savedFocus || typeof document.querySelector !== 'function') return;
-  const box = document.querySelector('[data-table="' + savedFocus.table + '"]');
+  let el = null;
+  const box = savedFocus.table ? document.querySelector('[data-table="' + savedFocus.table + '"]') : null;
   if (box) {
-    let el = null;
     if (savedFocus.search) el = box.querySelector('[data-table-search]');
     else if (savedFocus.filter) el = box.querySelector('[data-table-filter="' + savedFocus.filter + '"]');
     else if (savedFocus.size) el = box.querySelector('[data-table-size]');
-    if (el && typeof el.focus === 'function') {
-      el.focus();
-      if (savedFocus.start !== null && typeof el.setSelectionRange === 'function') {
-        el.setSelectionRange(savedFocus.start, savedFocus.end);
+    else if (savedFocus.reset) el = box.querySelector('[data-table-reset]');
+    else if (savedFocus.page) el = box.querySelector('[data-table-page="' + savedFocus.page + '"]');
+    else if (savedFocus.photo) el = box.querySelector('[data-photo="' + savedFocus.photo + '"]');
+  } else if (savedFocus.href && target && typeof target.querySelectorAll === 'function') {
+    for (const link of target.querySelectorAll('a')) {
+      if (typeof link.getAttribute === 'function' && link.getAttribute('href') === savedFocus.href) {
+        el = link;
+        break;
       }
+    }
+  }
+  if (el && !el.hidden && !el.disabled && typeof el.focus === 'function') {
+    el.focus();
+    if (savedFocus.start !== null && typeof el.setSelectionRange === 'function') {
+      el.setSelectionRange(savedFocus.start, savedFocus.end);
     }
   }
   savedFocus = null;
@@ -382,6 +431,7 @@ function restoreFocus(target) {
 document.addEventListener('input', event => {
   const input = event.target;
   if (input?.matches?.('[data-branch-search]')) return refreshAccess(input.form);
+  if (input && (input.name === 'start_time' || input.name === 'end_time')) return updateShiftDuration(input.form);
   if (!input || !input.matches || !input.matches('[data-table-search]')) return;
   const box = input.closest('[data-table]');
   if (!box) return;
@@ -394,6 +444,7 @@ document.addEventListener('input', event => {
 document.addEventListener('change', event => {
   const target = event.target;
   if (!target || !target.matches) return;
+  if (target.name === 'start_time' || target.name === 'end_time') return updateShiftDuration(target.form);
   if (target.matches('[data-all-branches]')) return refreshAccess(target.form, target.checked);
   if (target.name === 'branch_ids') return refreshAccess(target.form);
   if (target.matches('[data-branch-picker]')) {
@@ -559,6 +610,18 @@ document.addEventListener('click', async event => {
       return;
     }
     if (opt.void) {
+      const dialog = find('#void-shift');
+      if (dialog) {
+        const form = dialog.querySelector('form');
+        form.reset();
+        form.dataset.api = '/api/admin/history/' + opt.void + '/void';
+        const msg = dialog.querySelector('[data-void-message]');
+        if (msg) msg.textContent = opt.voidSummary || '';
+        dialog.showModal();
+        const cancel = dialog.querySelector('.dialog-foot [data-close]');
+        if (cancel && typeof cancel.focus === 'function') cancel.focus();
+        return;
+      }
       const ok = await confirmAction({
         title: 'Void Shift',
         message: 'Remove this clock in and any paired clock out for ' + (opt.voidSummary || 'this employee')
@@ -578,7 +641,11 @@ document.addEventListener('click', async event => {
       const form = dialog.querySelector('form');
       form.reset();
       form.dataset.api = '/api/admin/history/' + opt.checkout + '/checkout';
+      const heading = dialog.querySelector('#correction-title');
+      if (heading) heading.textContent = opt.active === 'yes' ? 'Help Clock Out' : 'Add Clock Out';
       form.elements.checkout.min = opt.start;
+      if (opt.max) form.elements.checkout.max = opt.max;
+      else if (typeof form.elements.checkout.removeAttribute === 'function') form.elements.checkout.removeAttribute('max');
       const useNow = form.elements.use_now;
       dialog.querySelector('[data-now-option]').hidden = opt.active !== 'yes';
       useNow.checked = false;
@@ -706,6 +773,9 @@ document.addEventListener('click', async event => {
         initAdminForm(form, row);
         dialog.onclose = () => { form.reset(); resetSecretFields(form); };
       }
+      if (opt.open === 'shift') updateShiftDuration(form);
+      const zoneSearch = form.querySelector && form.querySelector('[data-zone-search]');
+      if (zoneSearch && typeof filterTimeZones === 'function') filterTimeZones(zoneSearch);
       dialog.showModal();
     }
   } catch (error) {

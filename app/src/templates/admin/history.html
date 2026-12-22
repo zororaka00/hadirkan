@@ -21,7 +21,7 @@
 <label>Per Page<select name="size">{% for n in [10,25,50,100] %}<option value="{{ n }}" {% if n==result.size %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
 <div class="action-cell"><button class="primary">Apply</button><a href="{{ branch_query }}" class="button">Reset</a></div>
 </form>
-<p class="sub mb-4">In Progress shows an open shift. After 16 hours it appears as Incomplete. Verify the check in and actual leaving time before helping someone clock out.</p>
+<p class="sub mb-4">In Progress shows an open shift. Once its self clock out window closes (up to 9 hours after a scheduled shift ends, or 16 hours from clock in), an open entry appears as Incomplete. Verify the check in and actual leaving time before helping someone clock out.</p>
 <div class="scroll table-wrap"><table class="data-table">
 <thead><tr><th>Employee</th><th>When</th><th>Attendance</th><th>Counter</th><th>Action</th></tr></thead>
 <tbody>
@@ -38,7 +38,7 @@
 <td data-label="Action" class="cell-actions"><div class="action-cell">
 {% if r.has_photo %}<button type="button" data-photo="{{ r.id }}" data-photo-name="{{ r.name }}" data-photo-meta="{{ stamp }} · {{ r.device }}">Selfie</button>
 {% else %}<small>{{ 'Manual' if r.manual_entry else ('Photo expired' if r.photo_expired else 'No selfie') }}</small>{% endif %}
-{% if r.in_progress or r.incomplete %}<button type="button" data-checkout="{{ r.id }}" data-active="{{ 'yes' if r.in_progress else 'no' }}" data-summary="{{ r.name }} · {{ r.device }} · Checked in {{ stamp }} · {{ user.timezone }}" data-start="{{ r.recorded_at.strftime('%Y-%m-%dT%H:%M') }}">{{ 'Help Clock Out' if r.in_progress else 'Add Clock Out' }}</button>{% endif %}
+{% if r.in_progress or r.incomplete %}<button type="button" data-checkout="{{ r.id }}" data-active="{{ 'yes' if r.in_progress else 'no' }}" data-summary="{{ r.name }} · {{ r.device }} · Checked in {{ stamp }} · {{ user.timezone }}" data-start="{{ r.recorded_at.strftime('%Y-%m-%dT%H:%M') }}" data-max="{{ r.max_checkout.strftime('%Y-%m-%dT%H:%M') }}">{{ 'Help Clock Out' if r.in_progress else 'Add Clock Out' }}</button>{% endif %}
 {% if is_owner and r.type == 'CHECK_IN' %}<button type="button" class="danger" data-void="{{ r.id }}" data-void-summary="{{ r.name }} · {{ stamp }}">Void Shift</button>{% endif %}
 </div></td></tr>
 {% else %}<tr><td class="empty-cell" colspan="5">No matching attendance.</td></tr>{% endfor %}
@@ -58,4 +58,12 @@
 <small>Confirm the employee has left. Clock out must be within 16 hours of clock in. Your name and reason will be recorded. This entry cannot be edited.</small>
 <div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save Clock Out</button></div>
 </form></dialog>
+{% if is_owner %}<dialog id="void-shift" aria-labelledby="void-title">
+<div class="dialog-head"><h2 id="void-title">Void Shift</h2>{{ dialog_close('Close void shift dialog') }}</div>
+<p class="sub" data-void-message></p>
+<form method="post">
+<label>Reason<input name="reason" maxlength="500" placeholder="Example: Duplicate or incorrect scan" required></label>
+<small>Removes this clock in and any paired clock out so the employee can record attendance again for that shift day. Your name and reason will be saved in Audit Log. This action cannot be undone.</small>
+<div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="danger-solid">Void Shift</button></div>
+</form></dialog>{% endif %}
 {% endblock %}

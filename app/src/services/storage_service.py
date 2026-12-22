@@ -7,6 +7,7 @@ from threading import Lock
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 from config import settings
 
@@ -91,7 +92,14 @@ class S3Storage(StorageBackend):
 
     async def get(self, key):
         def read():
-            stream = self.client.get_object(**self.params(key))["Body"]
+            try:
+                stream = self.client.get_object(**self.params(key))["Body"]
+            except ClientError as exc:
+                code = str(exc.response.get("Error", {}).get("Code", ""))
+                status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+                if code in ("NoSuchKey", "404", "NotFound") or status == 404:
+                    raise FileNotFoundError(key) from exc
+                raise
             try:
                 return stream.read()
             finally:

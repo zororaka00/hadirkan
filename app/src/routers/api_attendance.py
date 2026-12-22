@@ -41,7 +41,9 @@ async def shift_status(request, conn, user, data):
     # Only update a receipt the employee already has. Never list shifts here.
     row = await one(
         conn,
-        """SELECT now() AS server_now,b.recorded_at AS checkout,b.manual_entry,
+        """SELECT now() AS server_now,
+        a.recorded_at < now() - interval '16 hours 1 minute' AS expired,
+        b.recorded_at AS checkout,b.manual_entry,
         a.recorded_at AS check_in_at,a.attendance_date,a.scheduled_end_at,s.start_time,s.end_time
         FROM attendances a JOIN users u ON u.id=a.user_id LEFT JOIN shifts s ON s.id=u.shift_id
         LEFT JOIN LATERAL (
@@ -59,11 +61,18 @@ async def shift_status(request, conn, user, data):
                      )))
           ORDER BY b.recorded_at,b.id LIMIT 1
         ) b ON true WHERE a.id=%s AND a.organization_id=%s AND a.user_id=%s
-        AND a.type='CHECK_IN' AND a.recorded_at>=now()-interval '16 hours 1 minute'""",
+        AND a.type='CHECK_IN'""",
         (uid(request.query_params.get("check_in", "")), user["organization_id"], user["id"]),
     )
     if not row:
-        raise Problem(404, "Shift not found.")
+        raise Problem(404, "Shift not found.", code="shift_voided")
+    if row["expired"]:
+        raise Problem(
+            404,
+            "The clock out window for this shift has closed.",
+            code="shift_expired",
+            server_now=row["server_now"].isoformat(),
+        )
     zone = ZoneInfo(user["timezone"])
     att_date = row["attendance_date"] or attendance_day(row["check_in_at"].astimezone(zone), row)
     today_day = attendance_day(row["server_now"].astimezone(zone), row)

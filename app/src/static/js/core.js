@@ -279,6 +279,43 @@ function normalizePhone(data) {
   if (data.phone) data.phone = data.phone.replace(/[\s-]/g, '');
 }
 
+function filterTimeZones(input) {
+  const label = input && input.closest ? input.closest('label') : null;
+  const select = label && label.querySelector ? label.querySelector('select[name="timezone"]') : null;
+  if (!select || typeof document.createElement !== 'function') return;
+  if (!select._allZones) {
+    select._allZones = Array.from(select.options || select.children || []).map(o => ({
+      value: o.value,
+      text: o.textContent
+    }));
+  }
+  const query = (input.value || '').trim().toLowerCase();
+  const current = select.value;
+  const matched = query
+    ? select._allZones.filter(z => z.text.toLowerCase().includes(query))
+    : select._allZones;
+  const items = matched.length ? matched : select._allZones.filter(z => z.value === current);
+  const nodes = items.map(item => {
+    const opt = document.createElement('option');
+    opt.value = item.value;
+    opt.textContent = item.text;
+    if (item.value === current) opt.selected = true;
+    return opt;
+  });
+  if (typeof select.replaceChildren === 'function') select.replaceChildren(...nodes);
+  else {
+    select.textContent = '';
+    select.append(...nodes);
+  }
+  if (items.length && !items.some(z => z.value === current)) {
+    select.value = items[0].value;
+  }
+}
+
+document.addEventListener('input', event => {
+  if (event.target?.matches?.('[data-zone-search]')) filterTimeZones(event.target);
+});
+
 document.addEventListener('submit', async event => {
   const form = event.target;
   if (!form.dataset.api || form.dataset.api.startsWith('/api/admin/')) return;

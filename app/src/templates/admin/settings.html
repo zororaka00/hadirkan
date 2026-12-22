@@ -10,7 +10,7 @@
 <section class="panel"><div class="head-inline"><h3>Shift</h3><button type="button" data-open="shift">+ Add Shift</button></div>
 {% for s in shifts %}<div class="line shift-row"><div class="shift-info"><strong>{{ s.name }}</strong><small class="block">{{ s.start_time.strftime('%H:%M') }} to {{ s.end_time.strftime('%H:%M') }} · {{ s.late_tolerance_min }} min grace</small></div>
 <div class="shift-actions"><button type="button" data-open="shift" data-record='{{ s|tojson }}'>Edit</button>
-<button type="button" class="danger" data-delete="/api/admin/shifts/{{ s.id }}" data-delete-name="{{ s.name }}">Delete</button></div></div>{% else %}<p class="sub">Add a shift to track late arrival and work hour.</p>{% endfor %}</section>
+<button type="button" class="danger" data-delete="/api/admin/shifts/{{ s.id }}" data-delete-name="{{ s.name }}">Delete</button></div></div>{% else %}<p class="sub">Add a shift to track late arrival and worked hours.</p>{% endfor %}</section>
 </div>
 <div class="space-y-5">
 {% if is_owner %}
@@ -46,6 +46,7 @@
 <label>Start Time<input type="time" name="start_time" required></label>
 <label>End Time<input type="time" name="end_time" required></label>
 </div>
+<p class="sub" data-shift-duration role="status" aria-live="polite" hidden></p>
 <small>Shift duration must be between 1 minute and 14 hours. Overnight shifts are supported.</small>
 <label>Grace Period (min)<input type="number" name="late_tolerance_min" min="0" max="1440" required value="10"></label>
 <div class="dialog-foot"><button type="button" data-close>Cancel</button><button class="primary">Save Shift</button></div>

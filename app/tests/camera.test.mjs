@@ -310,12 +310,26 @@ test('early checkout 409 from clock skew keeps the scan token and unlocks once s
 
 test('voided shift 404 during refresh resets the employee screen to rescan', async () => {
   const {find, trace} = await preview('012345', null, readyShift, 1800, false, '2026-12-19T12:05:00Z');
-  trace.status = Object.assign(new Error('Shift not found.'), {status: 404});
+  trace.status = Object.assign(new Error('Shift not found.'), {status: 404, data: {code: 'shift_voided'}});
   await trace[30000]();
   assert.equal(find('#shift').hidden, true);
   assert.equal(find('#next').textContent, 'Next: Clock In');
   assert.equal(find('#rescan').hidden, false);
   assert.match(find('#scan-text').textContent, /removed by a manager/);
+});
+
+test('expired shift 404 during refresh marks Missed Clock Out instead of manager removal', async () => {
+  const {find, trace} = await preview('012345', null, readyShift, 1800, false, '2026-12-19T12:05:00Z');
+  trace.status = Object.assign(new Error('Window closed.'), {
+    status: 404,
+    data: {code: 'shift_expired', server_now: '2026-12-20T05:00:00Z'}
+  });
+  await trace[30000]();
+  assert.equal(find('#next').textContent, 'Missed Clock Out');
+  assert.equal(find('#shift-label').textContent, 'Clock out window closed');
+  assert.equal(find('#rescan').hidden, false);
+  assert.match(find('#scan-text').textContent, /clock out window for this shift has closed/);
+  assert.doesNotMatch(find('#scan-text').textContent, /removed by a manager/);
 });
 
 test('scan expiring while waiting for shift end advises rescanning after shift ends', async () => {

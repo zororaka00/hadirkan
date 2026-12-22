@@ -209,7 +209,7 @@ def test_optional_selfie_off_skips_camera_storage_and_sends_text_telegram(portal
     ).fetchone() == (0,)
 
     with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove optional selfie"):
-        migrate(conn, "down", 3)
+        migrate(conn, "down", 4)
 
 
 def test_selfie_policy_enabled_and_concurrent_switch(portal, monkeypatch):

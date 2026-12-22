@@ -154,11 +154,11 @@ def test_passkey_attendance_and_repeat_scan(staff):
         1,
     )
     with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove optional selfie"):
-        migrate(conn, "down", 3)
+        migrate(conn, "down", 4)
     with conn.transaction(force_rollback=True):
         conn.execute("DELETE FROM attendances")
         with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove passkeys"):
-            migrate(conn, "down", 4)
+            migrate(conn, "down", 5)
 
 
 def test_enrollment_requires_pin_and_live_ticket(staff):
@@ -294,4 +294,27 @@ def test_passkeys_cannot_cross_branches(staff):
             **tab,
         ).status_code
         == 404
+    )
+
+
+def test_passkey_options_refresh_allows_retry_on_same_scan(staff):
+    client, _, key = staff
+    enroll(client, key)
+    other_key = Authenticator()
+    other_key.handle = encode(b"other-user-handle")
+    ticket = CounterSession(client)
+    first_opts = options(ticket)
+    # Wrong passkey fails 401 and consumes the first challenge.
+    wrong = other_key.response(first_opts)
+    assert post(ticket, wrong).status_code == 401
+    # Requesting fresh options on the same live scan succeeds and lets the real passkey sign in.
+    refreshed = client.post(BASE + "options", headers=ticket, json_data={"scan": ticket.scan})
+    assert refreshed.status_code == 200
+    next_opts = refreshed.json()["options"]
+    assert next_opts["challenge"] != first_opts["challenge"]
+    signed_in(ticket, post(ticket, key.response(next_opts)))
+    # Once claimed/opened, requesting fresh options is rejected.
+    assert (
+        client.post(BASE + "options", headers=ticket, json_data={"scan": ticket.scan}).status_code
+        == 403
     )

@@ -3,7 +3,10 @@
 import json
 import logging
 import re
+from functools import lru_cache
+from hashlib import sha256
 from html import escape
+from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -18,6 +21,13 @@ from services.branch_service import branches
 from services.setup_service import MigrationRequired, needs_setup
 
 log = logging.getLogger(__name__)
+STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
+
+
+@lru_cache
+def asset(path):
+    file = STATIC_DIR / path
+    return "/static/" + path + "?v=" + sha256(file.read_bytes()).hexdigest()[:12]
 
 
 class Problem(Exception):
@@ -127,14 +137,26 @@ def phone(data):
     return field({"phone": re.sub(r"[\s-]+", "", raw)}, "phone", 32, r"\+?[0-9]{3,31}")
 
 
-def error_response(page, status, message, request_id, extra=None):
+def error_response(page, status, message, request_id, extra=None, *, admin_route=False):
     if not page:
         return reply({"error": message, **(extra or {})}, status)
-    html = f"""<!doctype html><html lang="en"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Hadirkan | {status}</title><link rel="icon" type="image/png" href="/static/img/favicon.png"><link rel="icon" type="image/svg+xml" href="/static/img/favicon.svg"><link rel="stylesheet" href="/static/css/app.css">
-    <main class="panel"><h1>Hadirkan · {status}</h1><p>{escape(message)}</p>
-    <p>Request {request_id}</p><a class="btn" href="/">Return home</a></main></html>"""
+    home_href = "/admin/dashboard" if admin_route else "/"
+    home_label = "Return to dashboard" if admin_route else "Return home"
+    html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="theme-color" content="#123b34">
+    <title>Hadirkan | {status}</title>
+    <link rel="icon" type="image/png" sizes="64x64" href="{asset("img/favicon.png")}">
+    <link rel="icon" type="image/svg+xml" href="{asset("img/favicon.svg")}">
+    <link rel="stylesheet" href="{asset("css/app.css")}">
+    </head><body><main class="phone">
+    <header class="att-head"><a class="brand" href="{home_href}" aria-label="Hadirkan home">
+    <img class="brand-mark" src="{asset("img/logo-mark.png")}" width="36" height="36" alt="">Hadirkan</a></header>
+    <section class="panel mt-5" role="alert"><p class="eyebrow">Status {status}</p>
+    <h2>Unable to complete request</h2><p class="my-3">{escape(message)}</p>
+    <p class="sub">Request {request_id}</p>
+    <a class="button primary mt-4" href="{home_href}">{home_label}</a></section>
+    </main></body></html>"""
     return Response(status, {"Content-Type": "text/html; charset=utf-8"}, html)
 
 
@@ -193,6 +215,7 @@ def endpoint(role=None, page=False, *, detached=False, prepare=None, branch_lock
 
         async def guarded(request):
             request_id = uuid4().hex
+            admin_route = request.url.path.startswith("/admin")
             try:
                 result = await run(request)
             except (
@@ -206,18 +229,28 @@ def endpoint(role=None, page=False, *, detached=False, prepare=None, branch_lock
                     503,
                     "Run database migrations first. Run make migrate-up from the project root.",
                     request_id,
+                    admin_route=admin_route,
                 )
             except Problem as exc:
-                result = error_response(page, exc.status, str(exc), request_id, exc.extra)
+                result = error_response(
+                    page, exc.status, str(exc), request_id, exc.extra, admin_route=admin_route
+                )
             except (psycopg.errors.ForeignKeyViolation, psycopg.errors.UniqueViolation):
                 result = error_response(
                     page,
                     409,
                     "Already in use. Check the input or deactivate this record instead.",
                     request_id,
+                    admin_route=admin_route,
                 )
             except (ValueError, OverflowError, psycopg.DataError, psycopg.errors.CheckViolation):
-                result = error_response(page, 400, "Check the submitted input.", request_id)
+                result = error_response(
+                    page,
+                    400,
+                    "Check the submitted input.",
+                    request_id,
+                    admin_route=admin_route,
+                )
             except Exception as exc:
                 # Preserve stack frames, never interpolate SQL details, URLs or credentials.
                 log.exception(
@@ -228,7 +261,11 @@ def endpoint(role=None, page=False, *, detached=False, prepare=None, branch_lock
                     exc_info=(RuntimeError, RuntimeError("Redacted"), exc.__traceback__),
                 )
                 result = error_response(
-                    page, 503, "Service unavailable. Please try again.", request_id
+                    page,
+                    503,
+                    "Service unavailable. Please try again.",
+                    request_id,
+                    admin_route=admin_route,
                 )
             if not result.headers.get("cache-control"):
                 result.headers.set("Cache-Control", "no-store")

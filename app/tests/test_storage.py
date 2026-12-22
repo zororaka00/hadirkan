@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from botocore.exceptions import ClientError
 
 from services.storage_service import LocalStorage, S3Storage
 
@@ -46,3 +47,15 @@ async def test_private_s3(client):
     sdk.generate_presigned_url.assert_called_once_with("get_object", Params=params, ExpiresIn=300)
     await store.delete("1.jpg")
     sdk.delete_object.assert_called_once_with(**params)
+    sdk.get_object.side_effect = ClientError(
+        {"Error": {"Code": "NoSuchKey"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+        "GetObject",
+    )
+    with pytest.raises(FileNotFoundError):
+        await store.get("missing.jpg")
+    sdk.get_object.side_effect = ClientError(
+        {"Error": {"Code": "AccessDenied"}, "ResponseMetadata": {"HTTPStatusCode": 403}},
+        "GetObject",
+    )
+    with pytest.raises(ClientError):
+        await store.get("denied.jpg")

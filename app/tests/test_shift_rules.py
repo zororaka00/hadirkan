@@ -399,7 +399,7 @@ def test_super_admin_void_shift_permissions_cleanup_and_reopen(delegated, monkey
     void_path = API + "history/" + check_in_id + "/void"
     assert c.post(void_path, headers=employee).status_code == 403
     assert c.post(void_path, headers=manager, query_params={"branch": home}).status_code == 403
-    assert c.post(void_path, headers=foreign).status_code == 404
+    assert c.post(void_path, headers=foreign, json_data={"reason": "Wrong scan"}).status_code == 404
 
     # History page shows Void Shift only to Super Admin, not regular branch manager.
     history_params = {"branch": home, "from": "2025-06-15", "to": "2025-06-15"}
@@ -409,17 +409,23 @@ def test_super_admin_void_shift_permissions_cleanup_and_reopen(delegated, monkey
         not in c.get("/admin/history", headers=manager, query_params=history_params).text
     )
 
-    # Super Admin voids the shift: deletes both rows, cleans up selfie, writes audit log, reopens day.
+    # Super Admin voids the shift: requires reason, deletes both rows, cleans up selfie,
+    # writes readable audit log detail, and reopens the day.
+    assert c.post(void_path, headers=owner, json_data={}).status_code == 400
+    assert c.post(void_path, headers=owner, json_data={"reason": "   "}).status_code == 400
     store = backend("local")
     assert list(store.root.rglob("*.jpg"))
-    voided = c.post(void_path, headers=owner)
+    voided = c.post(void_path, headers=owner, json_data={"reason": "Wrong scan"})
     assert voided.status_code == 200 and voided.json() == {"ok": True, "removed": 2}
     assert conn.execute("SELECT count(*) FROM attendances").fetchone()[0] == 0
     assert not list(store.root.rglob("*.jpg"))
-    assert conn.execute(
-        "SELECT count(*) FROM audit_logs WHERE action='attendance.void' AND target_id=%s",
+    audit_row = conn.execute(
+        "SELECT detail FROM audit_logs WHERE action='attendance.void' AND target_id=%s",
         (check_in_id,),
-    ).fetchone() == (1,)
+    ).fetchone()
+    assert audit_row and "Alex Rivera" in audit_row[0] and "Wrong scan" in audit_row[0]
+    audit_page = c.get("/admin/audit", headers=owner, query_params={"search": "Wrong scan"}).text
+    assert "Alex Rivera" in audit_page and "Wrong scan" in audit_page
 
     # Employee can now clock in cleanly for Jun 15!
     _, reopened = submit_scan(c, conn, employee, selfie=selfie)
@@ -501,7 +507,7 @@ def test_db_unique_index_and_dirty_upgrade_migration_edge_cases(portal, monkeypa
 
     # Case A: Upgrade mid-day when employee had an earlier completed pair (01:23 -> 01:24)
     # AND an open 2nd check-in (08:00) -> 2nd check-in can still self clock out at 16:00!
-    migrate(conn, "down", 1)
+    migrate(conn, "down", 2)
     for idx, (kind, ts) in enumerate(
         [
             ("CHECK_IN", datetime(2025, 6, 20, 1, 23, tzinfo=UTC)),
@@ -555,3 +561,125 @@ def test_db_unique_index_and_dirty_upgrade_migration_edge_cases(portal, monkeypa
     _, night_next = submit_scan(c, conn, employee, bump_window=True)
     assert night_next.status_code == 201, night_next.text
     assert night_next.json()["type"] == "CHECK_IN"
+
+
+def test_history_report_deadline_parity_upload_clock_and_shift_404_codes(portal, monkeypatch):
+    c, conn = portal
+    admin = login(c, ADMIN)
+    org_id, emp_id, dev_id = conn.execute(
+        """SELECT u.organization_id, u.id, d.id FROM users u
+        JOIN devices d ON d.organization_id=u.organization_id WHERE u.role='EMPLOYEE'"""
+    ).fetchone()
+
+    # 1. History & Report classify scheduled shift as Incomplete once scheduled_end + 9h passes
+    # even before recorded_at + 16h!
+    conn.execute(
+        """INSERT INTO attendances(organization_id,user_id,device_id,type,recorded_at,attendance_date,scheduled_end_at,token_window)
+        VALUES(%s,%s,%s,'CHECK_IN',now()-interval '13 hours',current_date-1,now()-interval '10 hours',50)""",
+        (org_id, emp_id, dev_id),
+    )
+    today = datetime.now(UTC).date()
+    hist = c.get(
+        API + "history",
+        headers=admin,
+        query_params={
+            "from": (today.replace(day=1)).isoformat() if today.day > 2 else "2020-01-01",
+            "to": today.isoformat(),
+        },
+    )
+    # Use a 3-day range around today so it works even on day 1 of a month.
+    from datetime import timedelta
+
+    hist = c.get(
+        API + "history",
+        headers=admin,
+        query_params={
+            "from": (today - timedelta(days=2)).isoformat(),
+            "to": today.isoformat(),
+        },
+    ).json()
+    rec = hist["records"][0]
+    assert rec["incomplete"] is True and rec["in_progress"] is False
+    assert rec["max_checkout"] is not None
+    check_in_month = (datetime.now(UTC) - timedelta(hours=13)).strftime("%Y-%m")
+    rep = c.get(
+        API + "reports/monthly", headers=admin, query_params={"month": check_in_month}
+    ).json()
+    assert rep[0]["incomplete_shifts"] == 1
+
+    # 2. Inactive employee with ONLY a cross-month CHECK_OUT in March does NOT appear in March report.
+    conn.execute("DELETE FROM attendances")
+    conn.execute(
+        """INSERT INTO attendances(organization_id,user_id,device_id,type,recorded_at,attendance_date,token_window)
+        VALUES
+        (%s,%s,%s,'CHECK_IN','2025-02-28T22:00Z','2025-02-28',60),
+        (%s,%s,%s,'CHECK_OUT','2025-03-01T06:00Z','2025-02-28',61)""",
+        (org_id, emp_id, dev_id) * 2,
+    )
+    conn.execute("UPDATE users SET is_active=false WHERE id=%s", (emp_id,))
+    assert (
+        c.get(API + "reports/monthly", headers=admin, query_params={"month": "2025-03"}).json()
+        == []
+    )
+    feb = c.get(API + "reports/monthly", headers=admin, query_params={"month": "2025-02"}).json()
+    assert len(feb) == 1 and feb[0]["worked_hours"] == 8
+
+    # 3. /api/attendance/shift distinguishes shift_expired vs shift_voided.
+    conn.execute("UPDATE users SET is_active=true WHERE id=%s", (emp_id,))
+    old_id = conn.execute("SELECT id FROM attendances WHERE type='CHECK_IN' LIMIT 1").fetchone()[0]
+    employee = login(c, EMP)
+    expired = c.get(
+        "/api/attendance/shift", headers=employee, query_params={"check_in": str(old_id)}
+    )
+    assert expired.status_code == 404 and expired.json()["code"] == "shift_expired"
+    assert expired.json()["server_now"]
+    missing = c.get(
+        "/api/attendance/shift",
+        headers=employee,
+        query_params={"check_in": "00000000-0000-0000-0000-000000000000"},
+    )
+    assert missing.status_code == 404 and missing.json()["code"] == "shift_voided"
+
+    # 4. Pre-upload early checkout check avoids uploading selfie to storage.
+    conn.execute("DELETE FROM attendances")
+    assert c.patch(API + "settings", headers=admin, json_data={"selfie_required": True}).ok
+    img = BytesIO()
+    Image.new("RGB", (64, 64), "green").save(img, "JPEG")
+    selfie = base64.b64encode(img.getvalue()).decode()
+    zone = ZoneInfo("UTC")
+    with monkeypatch.context() as mp:
+        freeze(mp, datetime(2025, 6, 15, 8, 0, tzinfo=zone))
+        assert submit_scan(c, conn, employee, bump_window=True, selfie=selfie)[1].status_code == 201
+
+        store = backend("local")
+        before_files = set(store.root.rglob("*.jpg"))
+        put_calls = 0
+        real_put = store.put
+
+        async def tracked_put(key, data, mime):
+            nonlocal put_calls
+            put_calls += 1
+            await real_put(key, data, mime)
+
+        mp.setattr(store, "put", tracked_put)
+        freeze(mp, datetime(2025, 6, 15, 10, 0, tzinfo=zone))
+        _, early = submit_scan(c, conn, employee, bump_window=True, selfie=selfie)
+        assert early.status_code == 409 and early.json()["code"] == "early_checkout"
+        assert put_calls == 0 and set(store.root.rglob("*.jpg")) == before_files
+
+    # 5. Dashboard Today Activity includes active overnight check-in from yesterday.
+    conn.execute("DELETE FROM attendances")
+    # Choose an IANA Etc/GMT offset where local wall time is currently 01:xx so a check-in
+    # 3 hours ago is always both prior_day (yesterday 22:xx) and in_progress.
+    offset = (1 - datetime.now(UTC).hour) % 24
+    if offset > 14:
+        offset -= 24
+    tz_name = "Etc/GMT" if offset == 0 else f"Etc/GMT{-offset:+d}"
+    assert c.patch(API + "settings", headers=admin, json_data={"timezone": tz_name}).ok
+    conn.execute(
+        """INSERT INTO attendances(organization_id,user_id,device_id,type,recorded_at,attendance_date,scheduled_end_at,token_window)
+        VALUES(%s,%s,%s,'CHECK_IN',now()-interval '3 hours',current_date-1,now()+interval '5 hours',77)""",
+        (org_id, emp_id, dev_id),
+    )
+    dash = c.get("/admin/dashboard", headers=admin).text
+    assert "Alex Rivera" in dash and "In Progress" in dash

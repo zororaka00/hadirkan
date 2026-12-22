@@ -1,12 +1,23 @@
 """Per worker limits. Only a configured proxy may supply the original address."""
 
 from collections import OrderedDict
+from functools import lru_cache
 from ipaddress import ip_address, ip_network
 from time import monotonic
 
 from config import settings
 
 buckets = OrderedDict()
+
+
+@lru_cache(maxsize=16)
+def _trusted_networks(raw):
+    return tuple(ip_network(n) for n in raw.split())
+
+
+def _normalize_ip(value):
+    address = ip_address(value)
+    return getattr(address, "ipv4_mapped", None) or address
 
 
 def allow(request):
@@ -27,11 +38,11 @@ def allow(request):
         return True
     peer = request.ip_addr or "unknown"
     try:
-        address = ip_address(peer)
-        trusted = [ip_network(n) for n in settings().trusted_proxies.split()]
+        address = _normalize_ip(peer)
+        trusted = _trusted_networks(settings().trusted_proxies)
         if any(address in net for net in trusted):
             # Proxy must overwrite X-Real-IP, never append client input.
-            address = ip_address(request.headers.get("x-real-ip") or peer)
+            address = _normalize_ip(request.headers.get("x-real-ip") or peer)
         peer = str(address)
     except ValueError:
         pass

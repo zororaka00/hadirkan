@@ -7,7 +7,7 @@
 </h1>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)
+![Python 3.12 to 3.13](https://img.shields.io/badge/python-3.12%20to%203.13-blue)
 ![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-blue)
 ![ESP32](https://img.shields.io/badge/hardware-ESP32-orange)
 
@@ -15,11 +15,11 @@
 
 Run one 30 pin ESP32 DevKit V1 at the counter. Staff open their phone browser on workplace WiFi. There is no mobile app, no extra sensor, no WiFi switching, and no GPS tracking. Attendance selfie capture is optional and off by default, controlled per branch by the Super Admin. When turned on, photo storage stays on a local drive or in a private S3 compatible bucket. Telegram Bot API alert delivery, with or without a photo, is optional and free.
 
-## Content
+## Contents
 
 - [How it works](#how-it-works)
-- [Feature](#feature)
-- [Requirement](#requirement)
+- [Features](#features)
+- [Requirements](#requirements)
 - [Quick start (local trial)](#quick-start-local-trial)
 - [Production deployment](#production-deployment)
 - [First setup in the dashboard](#first-setup-in-the-dashboard)
@@ -40,7 +40,7 @@ A GPS only time clock accepts location data from a phone, and a fake GPS app can
 1. Scan a printed QR sticker, or open a saved counter shortcut, on workplace WiFi.
 2. Check the branch shown on the HTTPS page. On your first visit, open **First sign in or PIN access**, enter your phone number and PIN, then choose **Create passkey** on your own phone. On later visits, choose **Sign in with a passkey** and confirm with your screen lock. If the branch requires a selfie, allow camera access when prompted.
 3. Tap **Clock In Now** or **Clock Out Now**. When selfie capture is on for the branch, the browser stamps a visible timestamp and the branch name, compresses the photo, and submits it. When selfie capture is off (the default), the tap submits attendance right away without opening the camera. Look for the green receipt.
-4. Your activity stays visible for up to **30 minutes from sign in**. The shift countdown shows the scheduled end in branch time or the remaining clock out window when unscheduled or past the scheduled end. Ending the session closes the camera and hides your activity, while your shift stays open. When a shift is assigned (1 minute to 14 hours, including overnight schedules), self clock out opens once the scheduled end time captured at clock in is reached; for an early departure, ask your manager to record it with **Help Clock Out**. Each employee can record at most one clock in and one clock out per shift attendance day, and a Super Admin can void an incorrect entry from **History** if needed.
+4. Your activity stays visible for up to **30 minutes from sign in**. The shift countdown shows the scheduled end in branch time or the remaining clock out window when unscheduled or past the scheduled end. Ending the session closes the camera and hides your activity, while your shift stays open. When a shift is assigned (1 minute to 14 hours, including overnight schedules), self clock out opens once the scheduled end time captured at clock in is reached; for an early departure, ask your manager to record it with **Help Clock Out**. Each employee can record at most one clock in and one clock out per shift attendance day, and a Super Admin can void an incorrect entry with a reason from **History** if needed.
 
 Opening the website directly shows scan instruction. Direct access to `/login` and `/attendance` returns 403 even with an active employee session. The signed redirect from the ESP32 must open within 30 to 60 seconds, after which the verified browser scan stays open for **5 minutes by default** (adjustable from 1 to 30 minutes per branch by the Super Admin) so first passkey setup, login, and attendance can finish comfortably. If it expires or you refresh the page, reopen the local counter address or scan the sticker again.
 
@@ -58,7 +58,7 @@ flowchart LR
 > [!NOTE]
 > The 5 to 7 second goal assumes an enrolled passkey, a responsive network, and (when selfie capture is on) camera permission. Measure it on your own phone and router. The LAN check discourages GPS spoofing, though a relayed unused link, remote network access, or a modified client can still defeat it. Turning selfie capture on helps with visual review, though a photo does not prove liveness.
 
-## Feature
+## Features
 
 - Counter only employee entry with automatic branch selection and a clock out countdown.
 - One tap clock in and out, with an optional timestamped selfie controlled per branch by the Super Admin (off by default).
@@ -68,7 +68,7 @@ flowchart LR
 - Optional Telegram alert.
 - Web browser or PlatformIO firmware flashing.
 
-## Requirement
+## Requirements
 
 | Component | Requirement |
 | --- | --- |
@@ -83,7 +83,7 @@ flowchart LR
 Start with an empty local database and create your first workspace in the browser. Use HTTPS for real staff.
 
 ```sh
-git clone https://github.com/<your-account>/hadirkan.git
+git clone https://github.com/zororaka00/hadirkan.git
 cd hadirkan
 
 # Create app/.env with fresh secret values. It never overwrites an existing file.
@@ -129,7 +129,9 @@ Follow the full [self hosting guide](docs/DEPLOY_SELFHOST.md). In short:
        request_body {
            max_size 220KB
        }
-       reverse_proxy 127.0.0.1:8080
+       reverse_proxy 127.0.0.1:8080 {
+           header_up X-Real-IP {remote_host}
+       }
    }
    ```
 
@@ -144,9 +146,9 @@ To upgrade, pull the latest code, run `docker compose up -d --build`, then `make
 1. Open **Setting** to choose the time zone and shift schedule. As Super Admin, configure **Attendance Policy** to choose whether staff must take a selfie (off by default) and how many minutes a verified QR scan stays open (default 5 minutes, 1 to 30 minutes). To use Telegram, create a bot with [BotFather](https://t.me/BotFather), save the bot token and chat ID, and send a test alert.
 2. Open **Employee** to add staff, assign a shift, and give each person a private 6 digit setup PIN. Verify their identity before giving it out. Anyone with the PIN, phone number, and a valid scan could register the first passkey.
 3. Choose the branch. In **Device**, add a counter and select **Copy Setup** in **Connect Counter**. The copied value holds the one time secret, so keep it private. Flash the board with [PlatformIO](firmware/README.md) or the [browser installer](docs/DEPLOY_SELFHOST.md#browser-installer), then enter the WiFi detail and use **Paste setup**. When the correct LAN IP appears, use **Print QR**.
-4. Open **History** to review up to 366 days of attendance in branch time. Filter by employee, counter, or status. Select a photo to inspect it. An open shift shows **In Progress**, and a missing clock out becomes **Incomplete** after 16 hours.
-5. For an early departure, use **Overview → Help Clock Out**. Verify the existing check in, selfie, and actual leaving time, then select **Help Clock Out** on that row. Use server time for an employee leaving now or enter the actual branch local date and time, and record the reason. For an older **Incomplete** entry use **History → Add Clock Out**. Both admin roles can add a missing clock out in an assigned branch. The entry records the admin name and has no selfie. The end time must come after the start, within 16 hours, before the next shift, and no later than now.
-6. In **Report**, choose a month and check the incomplete count before exporting Excel or CSV. Only a completed pair contributes to work hour total. Overnight work belongs to the month of the clock in.
+4. Open **History** to review up to 366 days of attendance in branch time. Filter by employee, counter, or status. Select a photo to inspect it. An open shift shows **In Progress**, and a missing clock out becomes **Incomplete** once its self clock out window closes (up to 9 hours after a scheduled shift ends, or 16 hours from clock in).
+5. For an early departure, use **Overview → Help Clock Out**. Verify the existing check in, selfie, and actual leaving time, then select **Help Clock Out** on that row. Use server time for an employee leaving now or enter the actual branch local date and time, and record the reason. For an older **Incomplete** entry use **History → Add Clock Out**. Both admin roles can add a missing clock out in an assigned branch. The entry records the admin name and has no selfie. The end time must come after the start, within 16 hours, before the next shift, and no later than now. If an employee recorded a shift by mistake, a Super Admin can select **History → Void Shift** and record a reason to remove the entry and reopen that shift day.
+6. In **Report**, choose a month and check the incomplete count before exporting Excel or CSV. Only a completed pair contributes to worked hours total. Overnight work belongs to the month of the clock in.
 
 ### Employee passkey and recovery
 
@@ -179,7 +181,7 @@ The workspace owner is the Super Admin for every branch under their account. Add
 
 Use **Edit** to change branch access, update an email, or reset a password. Leave both password inputs blank to keep the current password. Clear **Active account** and save to block login while keeping branch assignment. Saving an edit signs that admin out of every session. Use **My Account** to edit your own name, email, or password, confirmed with your current password. Other active sessions end when you save. See [account recovery](docs/DEPLOY_SELFHOST.md#account-recovery) if you cannot sign in.
 
-The **Audit Log** is available to the Super Admin for the selected branch. It shows who performed an action such as a PIN reset, key rotation, or manual clock out. Check **History** for the correction reason. In **Setting**, **Remove Token** clears the saved Telegram credential and disables alert delivery.
+The **Audit Log** is available to the Super Admin for the selected branch. It shows who performed an action such as a PIN reset, key rotation, manual clock out, or voided shift along with readable detail and the record ID. In **Setting**, **Remove Token** clears the saved Telegram credential and disables alert delivery.
 
 **Example.** An admin assigned Jakarta and Bandung can switch between those two branches. A second admin assigned Surabaya sees only Surabaya. Both can share a branch when needed.
 
