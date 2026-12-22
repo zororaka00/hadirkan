@@ -3,7 +3,7 @@
 <script defer src="{{ asset('js/camera.js') }}"></script>{% endblock %}
 {% block body %}
 <main class="phone" id="attendance" data-shop="{{ user.shop }}" data-timezone="{{ user.timezone }}">
-    <header class="att-head">{{ logo('/attendance') }}<button type="button" class="att-logout" data-logout>Sign Out</button>
+    <header class="att-head">{{ logo('/attendance', 'light') }}<button type="button" class="att-logout" data-logout>Sign Out</button>
     </header>
     <section class="att-hero">
         <div class="att-hero-top">

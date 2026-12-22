@@ -1,16 +1,25 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#123b34">
+<link rel="icon" type="image/png" sizes="64x64" href="./favicon.png">
 <title>Hadirkan | Install counter firmware</title>
 <style>
 body{margin:0;background:#103e36;font:17px/1.6 system-ui;color:#183a34}
 main{max-width:540px;margin:8vh auto;padding:clamp(24px,6vw,50px);background:#f4f6ef;border-radius:28px}
-strong{color:#10644f;letter-spacing:.08em}h1{letter-spacing:-.045em;line-height:1.1}
+.brand{display:inline-flex;align-items:center;gap:10px;font-size:1.35rem;font-weight:750;letter-spacing:-.04em;color:#133830;margin-bottom:14px}
+.brand img{width:32px;height:32px;display:block;flex-shrink:0}
+.brand small{font-size:.76rem;text-transform:uppercase;letter-spacing:.1em;color:#126853;font-weight:750;margin-left:4px}
+h1{letter-spacing:-.045em;line-height:1.1;margin-top:0}
 li{padding:6px}button{font:inherit;background:#126853;color:white;border:0;border-radius:14px;padding:13px 22px;cursor:pointer}
 </style>
 <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
 </head><body><main>
-<strong>HADIRKAN / SETUP</strong>
+<div class="brand">
+  <img src="./logo-mark.png" width="32" height="32" alt="">
+  <span>Hadirkan</span>
+  <small>Setup</small>
+</div>
 <h1>Install your counter</h1>
 <p>For the 30-pin DOIT ESP32 DevKit V1. Use desktop Chrome or Edge on HTTPS or localhost.</p>
 <ol><li>Connect only the intended board with a USB data cable.</li>

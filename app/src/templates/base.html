@@ -5,6 +5,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#123b34">
+  <link rel="icon" type="image/png" sizes="64x64" href="{{ asset('img/favicon.png') }}">
+  <link rel="icon" type="image/svg+xml" href="{{ asset('img/favicon.svg') }}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{{ asset('img/apple-touch-icon.png') }}">
   <title>{{ title }} | Hadirkan</title>
   <link rel="stylesheet" href="{{ asset('css/app.css') }}">
   <script defer src="{{ asset('js/core.js') }}"></script>
@@ -15,13 +18,9 @@
   <noscript>
     <p class="panel">Enable JavaScript to sign in, use the camera and manage attendance.</p>
   </noscript>
-  {% macro logo(href='/') -%}
+  {% macro logo(href='/', theme='dark') -%}
   <a class="brand" href="{{ href }}" aria-label="Hadirkan home">
-    <svg width="36" height="36" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-      <rect width="40" height="40" rx="13" fill="#c3f586" />
-      <path d="M11 10v20m18-20v20M12 20l6 6 11-13" stroke="#123b34" stroke-width="4" stroke-linecap="round"
-        stroke-linejoin="round" />
-    </svg>Hadirkan</a>
+    <img class="brand-mark" src="{{ asset('img/logo-mark.png' if theme == 'light' else 'img/logo-mark-dark.png') }}" width="36" height="36" alt="">Hadirkan</a>
   {%- endmacro %}
   {% block body %}{% endblock %}
   <div id="notice" class="toast-stack" popover="manual" role="region" aria-label="Notifications" aria-live="polite" aria-atomic="false" hidden></div>

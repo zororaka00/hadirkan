@@ -1,4 +1,10 @@
-# Hadirkan
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="app/src/static/img/logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="app/src/static/img/logo-light.png">
+    <img alt="Hadirkan" src="app/src/static/img/logo-light.png" height="44">
+  </picture>
+</h1>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)

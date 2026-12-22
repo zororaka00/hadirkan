@@ -382,7 +382,13 @@ test('CSS build quotes Tailwind content glob and includes utilities across all t
   assert.match(pkg.scripts.build, /--content\s+["']src\/templates\/\*\*\/\*\.html["']/);
 
   const css = readFileSync(new URL('../src/static/css/app.css', import.meta.url), 'utf8');
+  for (const file of ['favicon.png', 'apple-touch-icon.png', 'logo-mark.png', 'logo-mark-dark.png', 'logo-light.png', 'logo-dark.png']) {
+    const bytes = readFileSync(new URL('../src/static/img/' + file, import.meta.url));
+    assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], `Expected valid PNG header in ${file}`);
+  }
+
   for (const token of [
+    '.brand-mark',
     '.toast-stack',
     '.toast-success',
     '.toast-error',

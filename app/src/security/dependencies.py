@@ -135,7 +135,7 @@ def error_response(page, status, message, request_id):
         return reply({"error": message}, status)
     html = f"""<!doctype html><html lang="en"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Hadirkan | {status}</title><link rel="stylesheet" href="/static/css/app.css">
+    <title>Hadirkan | {status}</title><link rel="icon" type="image/png" href="/static/img/favicon.png"><link rel="icon" type="image/svg+xml" href="/static/img/favicon.svg"><link rel="stylesheet" href="/static/css/app.css">
     <main class="panel"><h1>Hadirkan · {status}</h1><p>{escape(message)}</p>
     <p>Request {request_id}</p><a class="btn" href="/">Return home</a></main></html>"""
     return Response(status, {"Content-Type": "text/html; charset=utf-8"}, html)

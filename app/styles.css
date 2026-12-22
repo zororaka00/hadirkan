@@ -12,6 +12,7 @@ h2 {font-size:1.9rem}
 h3 {font-size:1.24rem;margin-bottom:.4em}
 a {color:var(--green);font-weight:650}
 .brand {color:inherit;font-size:1.55rem;display:inline-flex;align-items:center;gap:10px}
+.brand-mark {width:36px;height:36px;flex-shrink:0;display:block}
 .sub,small {color:#5c716b;font-size:.9rem}
 .eyebrow {font-size:.76rem;text-transform:uppercase;letter-spacing:.1em;color:var(--green);font-weight:750;margin-bottom:8px}
 button,.button {display:inline-flex;justify-content:center;align-items:center;gap:10px;cursor:pointer;font-size:.9rem;background:#edf2ec;color:#194c40;padding:10px 14px;border-radius:11px;font-weight:650;transition:background .15s,border-color .15s}
