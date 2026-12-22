@@ -9,7 +9,8 @@ const source = readFileSync(new URL('../src/static/js/camera.js', import.meta.ur
 // An in-memory camera, canvas and transport. No access to real cameras or networks.
 const startTime = '2026-12-19T12:00:00Z';
 const shift = {scheduled:'2026-12-19T16:00:00Z',deadline:'2026-12-20T04:00:00Z'};
-async function preview(token, failure, active = false, sessionSeconds = 1800, selfieRequired = true, expires = '2026-12-19T12:00:40Z') {
+const readyShift = {scheduled:startTime,deadline:'2026-12-20T04:00:00Z'};
+async function preview(token, failure, active = false, sessionSeconds = 1800, selfieRequired = true, expires = '2026-12-19T12:00:40Z', {done = false, completedToday = true} = {}) {
   const elements = new Map();
   const find = key => {
     if (!selfieRequired && (key === 'video' || key === '#retry')) return null;
@@ -17,7 +18,7 @@ async function preview(token, failure, active = false, sessionSeconds = 1800, se
     return elements.get(key);
   };
   find('#attendance').dataset = {branchName:'Example branch', timezone:'UTC', scan:'test-scan', token,
-    selfieRequired: String(selfieRequired),
+    selfieRequired: String(selfieRequired), done: String(done),
     sessionExpires:new Date(Date.parse(startTime) + sessionSeconds * 1000).toISOString(),
     now:startTime, expires};
   find('#shift').dataset = active ? {...shift, checkIn:'original', ...active} : {};
@@ -53,8 +54,13 @@ async function preview(token, failure, active = false, sessionSeconds = 1800, se
     }}},
     send: async (url, method, data) => {
       trace.sent.push({url, method, ...data});
-      if (failure) throw Object.assign(new Error('Scan again'), {status: failure});
-      return {type: active ? 'CHECK_OUT':'CHECK_IN', id:'receipt', device:'Counter', recorded_at:startTime,server_now:startTime,shift: active ? null:shift};
+      if (typeof failure === 'function') {
+        const result = failure(trace.sent.length);
+        if (result) throw result;
+      } else if (failure) {
+        throw Object.assign(new Error('Scan again'), {status: failure});
+      }
+      return {type: active ? 'CHECK_OUT':'CHECK_IN', id:'receipt', device:'Counter', recorded_at:startTime,server_now:startTime,shift: active ? null:shift, completed_today: Boolean(active && completedToday)};
     }
   });
   await setImmediate();
@@ -104,13 +110,13 @@ test('backgrounding releases the camera and foregrounding starts a new stream',a
 });
 
 test('the scan expires separately from the shift and stops the camera', async () => {
-  const {trace,find} = await preview('012345',null,true);
+  const {trace,find} = await preview('012345',null,readyShift);
   trace.now+=41000;
   trace[1000]();
   assert.equal(trace.stops,1);
   assert.equal(find('#capture').hidden,true);
   assert.match(find('#scan-text').textContent,/expired/);
-  assert.equal(find('#shift-time').textContent,'03:59:19');
+  assert.equal(find('#shift-time').textContent,'15:59:19');
 });
 
 test('after clock in, Done keeps the shift countdown until sign-in expires',async()=>{
@@ -130,12 +136,22 @@ test('after clock in, Done keeps the shift countdown until sign-in expires',asyn
   assert.equal(trace[30000],undefined);
 });
 
-test('a later scan shows scheduled end and then the hard limit',async()=>{
+test('a later scan blocks early clock out and unlocks at scheduled end then closes at the hard limit',async()=>{
   const later={scheduled:'2026-12-19T12:05:00Z',deadline:'2026-12-19T12:15:00Z'};
-  const {trace,find}=await preview('012345',null,later);
+  const {trace,find}=await preview('012345',null,later,1800,true,'2026-12-19T12:10:00Z');
+  assert.equal(trace.cameras,0);
+  assert.equal(find('#capture').hidden,true);
+  assert.equal(find('#snap').disabled,true);
   assert.equal(find('#shift-time').textContent,'00:05:00');
+  assert.match(find('#shift-note').textContent,/Clock out opens when your shift ends/);
+  await find('#snap').onclick();
+  assert.equal(trace.sent.length,0);
   trace.now=Date.parse(later.scheduled);
   trace[1000]();
+  await setImmediate();
+  assert.equal(trace.cameras,1);
+  assert.equal(find('#capture').hidden,false);
+  assert.equal(find('#snap').disabled,false);
   assert.match(find('#shift-note').textContent,/Clock out now/);
   assert.equal(find('#shift-time').textContent,'00:10:00');
   trace.now=Date.parse(later.deadline);
@@ -152,27 +168,43 @@ test('an unassigned employee sees the actual deadline and can leave now',async()
   assert.doesNotMatch(find('#shift-note').textContent,/Scan again/);
 });
 
-test('manager checkout retires a stale camera and updates the receipt',async()=>{
-  const {trace,find}=await preview('123456',null,true);
-  trace.status={server_now:startTime,checkout:startTime,manual_entry:true};
+test('manager checkout retires a stale camera and marks same day shifts done',async()=>{
+  const {trace,find}=await preview('123456',null,readyShift);
+  trace.status={server_now:startTime,checkout:startTime,manual_entry:true,completed_today:true};
   await trace[30000]();
   assert.equal(trace.stops,1);
   assert.equal(find('#capture').hidden,true);
   assert.equal(find('#shift').hidden,true);
   assert.match(find('#success p').textContent,/manager/);
-  assert.equal(find('#next').textContent,'Next: Clock In');
+  assert.equal(find('#next').textContent,'Done Today');
   assert.equal(trace.sent.length,0);
 });
 
-test('self checkout removes the timer immediately',async()=>{
-  const {find}=await preview('012345',null,true);
+test('self checkout removes the timer and updates pill for same day vs overnight shifts',async()=>{
+  const {find}=await preview('012345',null,readyShift);
   await find('#snap').onclick();
   assert.equal(find('#shift').hidden,true);
   assert.match(find('#success h2').textContent,/Clocked out/);
+  assert.equal(find('#next').textContent,'Done Today');
+  find('#done').onclick();
+  assert.match(find('#scan-text').textContent,/Attendance completed for today/);
+
+  const overnight=await preview('012345',null,readyShift,1800,false,'2026-12-19T12:05:00Z',{completedToday:false});
+  await overnight.find('#snap').onclick();
+  assert.equal(overnight.find('#next').textContent,'Next: Clock In');
+  overnight.find('#done').onclick();
+  assert.match(overnight.find('#scan-text').textContent,/next shift/);
+});
+
+test('a completed day page leaves the camera off and does not prompt to scan',async()=>{
+  const {find,trace}=await preview('',null,false,1800,true,'2026-12-19T12:05:00Z',{done:true});
+  assert.equal(trace.cameras,0);
+  assert.equal(find('#rescan').hidden,undefined);
+  assert.equal(find('#capture').hidden,undefined);
 });
 
 test('a rescan cannot restart the session or submit when it ends',async()=>{
-  const {trace,find}=await preview('012345',null,true,5);
+  const {trace,find}=await preview('012345',null,readyShift,5);
   trace.now+=4000;
   trace[1000]();
   assert.equal(find('#session-time').textContent,'00:01');
@@ -188,7 +220,7 @@ test('a rescan cannot restart the session or submit when it ends',async()=>{
 });
 
 test('returning after expiry does not restart the camera',async()=>{
-  const {trace,find}=await preview('012345',null,true,5);
+  const {trace,find}=await preview('012345',null,readyShift,5);
   trace.document.hidden=true;
   trace.visibilitychange();
   trace.now+=6000;
@@ -201,7 +233,7 @@ test('returning after expiry does not restart the camera',async()=>{
 
 test('a server sign-out ends an open page during submission or shift refresh',async()=>{
   for (const submit of [true,false]) {
-    const {trace,find}=await preview('012345',401,true);
+    const {trace,find}=await preview('012345',401,readyShift);
     if (submit) await find('#snap').onclick();
     else {
       trace.status=Object.assign(new Error(),{status:401});
@@ -214,7 +246,7 @@ test('a server sign-out ends an open page during submission or shift refresh',as
 });
 
 test('when selfies are disabled, attendance submits without requesting the camera or sending an image', async () => {
-  const {find, trace} = await preview('012345', null, true, 1800, false);
+  const {find, trace} = await preview('012345', null, {scheduled:''}, 1800, false);
   assert.equal(trace.cameras, 0);
   assert.equal(find('#capture').hidden, false);
   assert.equal(find('#snap').disabled, false);
@@ -243,4 +275,55 @@ test('multi-minute scan countdown formats as minutes and seconds then switches t
   trace.now += 245000;
   trace[1000]();
   assert.equal(find('#scan-expiry').textContent, 'Scan expires in 55s');
+});
+
+test('early checkout 409 from clock skew keeps the scan token and unlocks once server time reaches end', async () => {
+  const skewedShift = {scheduled:'2026-12-19T12:00:00Z', deadline:'2026-12-19T20:00:00Z'};
+  const {find, trace} = await preview('012345', attempt => {
+    if (attempt === 1) {
+      return Object.assign(new Error('Clock out opens at 12:00 (Dec 19).'), {
+        status: 409,
+        data: {
+          code: 'early_checkout',
+          server_now: '2026-12-19T11:59:59Z',
+          scheduled: '2026-12-19T12:00:00Z'
+        }
+      });
+    }
+    return null;
+  }, skewedShift, 1800, false, '2026-12-19T12:05:00Z');
+  assert.equal(find('#snap').disabled, false);
+  await find('#snap').onclick();
+  assert.equal(trace.sent.length, 1);
+  assert.equal(find('#rescan').hidden, true);
+  assert.equal(find('#capture').hidden, true);
+  assert.equal(find('#snap').disabled, true);
+  trace.now += 1500;
+  trace[1000]();
+  await setImmediate();
+  assert.equal(find('#capture').hidden, false);
+  assert.equal(find('#snap').disabled, false);
+  await find('#snap').onclick();
+  assert.equal(trace.sent.length, 2);
+  assert.equal(find('#success').hidden, false);
+});
+
+test('voided shift 404 during refresh resets the employee screen to rescan', async () => {
+  const {find, trace} = await preview('012345', null, readyShift, 1800, false, '2026-12-19T12:05:00Z');
+  trace.status = Object.assign(new Error('Shift not found.'), {status: 404});
+  await trace[30000]();
+  assert.equal(find('#shift').hidden, true);
+  assert.equal(find('#next').textContent, 'Next: Clock In');
+  assert.equal(find('#rescan').hidden, false);
+  assert.match(find('#scan-text').textContent, /removed by a manager/);
+});
+
+test('scan expiring while waiting for shift end advises rescanning after shift ends', async () => {
+  const later = {scheduled:'2026-12-19T16:00:00Z', deadline:'2026-12-20T01:00:00Z'};
+  const {find, trace} = await preview('012345', null, later, 1800, false, '2026-12-19T12:01:00Z');
+  assert.equal(find('#capture').hidden, true);
+  trace.now += 61000;
+  trace[1000]();
+  assert.equal(find('#rescan').hidden, false);
+  assert.match(find('#scan-text').textContent, /after your shift ends/);
 });

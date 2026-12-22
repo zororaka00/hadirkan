@@ -213,6 +213,7 @@ def test_attendance(portal):
     admin = login(c, ADMIN)
     second = login(c, {**ADMIN, "email": "second@example.test"})
     assert c.patch(API + "settings", json_data={"selfie_required": True}, headers=admin).ok
+    conn.execute("UPDATE users SET shift_id=NULL WHERE role='EMPLOYEE'")
     employee = login(c, EMP)
     output = BytesIO()
     Image.new("RGB", (120, 120), "green").save(output, "JPEG")
@@ -824,10 +825,10 @@ def test_rollback_never_promotes_assigned_admin(delegated):
     c, conn, owner, admin_id, _ = delegated
     assert c.patch(ADMINS + "/" + admin_id, headers=owner, json_data={"is_active": False}).ok
     with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove operations"):
-        migrate(conn, "down", 5)
+        migrate(conn, "down", 6)
     # Isolate the older rollback guard independently of 0006 audit history.
     with conn.transaction(force_rollback=True):
         conn.execute("DELETE FROM audit_logs")
         with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove admin roles"):
-            migrate(conn, "down", 6)
+            migrate(conn, "down", 7)
     assert c.get(ADMINS, headers=owner).json()[1]["role"] == "ADMIN"

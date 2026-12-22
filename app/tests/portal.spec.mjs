@@ -249,6 +249,7 @@ test('employee passkey setup, optional selfie attendance, access filters and pas
     await expect(empPage.locator('#snap')).toContainText('Clock Out Now');
     await empPage.locator('#snap').click();
     await expect(empPage.locator('#success h2')).toContainText('Clocked out');
+    await expect(empPage.locator('#next')).toHaveText('Done Today');
 
     // 3. Admin resets passkey with a new PIN; old passkey fails and new PIN re-enrolls.
     await rinaRow.getByRole('button',{name:'Edit / Access'}).click();
@@ -269,6 +270,9 @@ test('employee passkey setup, optional selfie attendance, access filters and pas
     await empPage.getByRole('button',{name:/Continue with PIN/}).click();
     await expect(empPage.locator('#create-passkey')).toBeVisible();
     await Promise.all([empPage.waitForURL(/\/attendance$/), empPage.locator('#create-passkey').click()]);
+    await expect(empPage.locator('#next')).toHaveText('Done Today');
+    await expect(empPage.locator('#complete')).toContainText('Attendance complete');
+    await expect(empPage.locator('#capture')).toBeHidden();
   } finally {
     await empContext.close();
   }

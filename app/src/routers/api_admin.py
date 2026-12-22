@@ -13,8 +13,9 @@ from security.auth import hash_secret, password_matches, session_cookie
 from security.crypto import encrypt
 from security.dependencies import Problem, endpoint, field, phone, redirect, reply, uid
 from services.admin_service import accounts, audit, prepare_admin, save_admin
+from services.attendance_service import MAX_SHIFT_SECONDS, shift_duration_seconds
 from services.branch_service import branches, create_branch
-from services.history_service import correct, search
+from services.history_service import correct, search, void_shift
 from services.qr_service import lan_ip, sticker
 from services.report_service import export, month_for, monthly
 from services.setup_service import branch_details
@@ -150,6 +151,10 @@ async def changes(conn, org, resource, data, create):
                 fields[key] = time.fromisoformat(
                     field(data, key, 8, r"[0-9]{2}:[0-9]{2}(:[0-9]{2})?")
                 )
+        if "start_time" in fields and "end_time" in fields:
+            dur = shift_duration_seconds(fields["start_time"], fields["end_time"])
+            if dur is None or dur < 60 or dur > MAX_SHIFT_SECONDS:
+                raise Problem(400, "Shift duration must be between 1 minute and 14 hours.")
         if "late_tolerance_min" in data:
             fields["late_tolerance_min"] = int(str(data["late_tolerance_min"]))
             if not 0 <= fields["late_tolerance_min"] <= 1440:
@@ -211,10 +216,38 @@ async def records(request, conn, user, data):
                 (org, record_id),
             ):
                 raise Problem(409, "This employee has attendance history. Deactivate them instead.")
+            if resource == "shifts":
+                await one(
+                    conn,
+                    "SELECT id FROM shifts WHERE organization_id=%s AND id=%s FOR UPDATE",
+                    (org, record_id),
+                )
+                if await one(
+                    conn,
+                    "SELECT 1 FROM users WHERE organization_id=%s AND shift_id=%s LIMIT 1",
+                    (org, record_id),
+                ):
+                    raise Problem(
+                        409,
+                        "This shift is assigned to staff. Reassign them to another shift before deleting it.",
+                    )
             stmt = sql.SQL("DELETE FROM {}").format(table)
             values = ()
         else:
             fields = await changes(conn, org, resource, data, False)
+            if resource == "shifts" and ("start_time" in fields) != ("end_time" in fields):
+                existing_shift = await one(
+                    conn,
+                    "SELECT start_time, end_time FROM shifts WHERE organization_id=%s AND id=%s",
+                    (org, record_id),
+                )
+                if not existing_shift:
+                    raise Problem(404, "Record not found.")
+                effective_start = fields.get("start_time", existing_shift["start_time"])
+                effective_end = fields.get("end_time", existing_shift["end_time"])
+                dur = shift_duration_seconds(effective_start, effective_end)
+                if dur is None or dur < 60 or dur > MAX_SHIFT_SECONDS:
+                    raise Problem(400, "Shift duration must be between 1 minute and 14 hours.")
             pin_access_changed = False
             had_passkey = False
             if resource == "employees" and (
@@ -447,6 +480,12 @@ async def attendance_history(request, conn, user, data):
 @endpoint("ADMIN")
 async def checkout(request, conn, user, data):
     return reply(await correct(conn, user, uid(request.path_params["id"]), data), 201)
+
+
+@router.post("/history/:id/void")
+@endpoint("SUPER_ADMIN", detached=True)
+async def void_attendance(request, conn, user, data):
+    return reply(await void_shift(user, uid(request.path_params["id"])))
 
 
 @router.patch("/branches/:id")

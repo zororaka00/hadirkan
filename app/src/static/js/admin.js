@@ -558,6 +558,21 @@ document.addEventListener('click', async event => {
       }
       return;
     }
+    if (opt.void) {
+      const ok = await confirmAction({
+        title: 'Void Shift',
+        message: 'Remove this clock in and any paired clock out for ' + (opt.voidSummary || 'this employee')
+          + '? The employee will be able to record attendance again for that shift day. This action cannot be undone.',
+        confirmLabel: 'Void Shift',
+        danger: true
+      });
+      if (ok) {
+        await send('/api/admin/history/' + opt.void + '/void', 'POST', {});
+        flashNotice('Shift voided.', 'success');
+        location.reload();
+      }
+      return;
+    }
     if (opt.checkout) {
       const dialog = find('#correction');
       const form = dialog.querySelector('form');

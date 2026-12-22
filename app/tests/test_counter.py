@@ -206,11 +206,14 @@ def test_session_ending_during_upload_blocks_recording(portal, monkeypatch):
 def test_shift_times():
     start = datetime(2026, 12, 22, 15, tzinfo=UTC)
     night = {"start_time": wall(22), "end_time": wall(6)}
-    for delta in (0, 3):
-        stamp = start + timedelta(hours=delta)
-        info = shift_info(stamp, night, "Asia/Jakarta")
-        assert info["scheduled"] == "2026-12-23T06:00:00+07:00"
-        assert datetime.fromisoformat(info["deadline"]) - stamp == timedelta(hours=16)
+    on_time = shift_info(start, night, "Asia/Jakarta")
+    assert on_time["scheduled"] == "2026-12-23T06:00:00+07:00"
+    assert datetime.fromisoformat(on_time["deadline"]) - start == timedelta(hours=16)
+    # Checking in 3 hours late still closes at 15:00 WIB (9 hours after shift end, before next shift day).
+    late_stamp = start + timedelta(hours=3)
+    late = shift_info(late_stamp, night, "Asia/Jakarta")
+    assert late["scheduled"] == "2026-12-23T06:00:00+07:00"
+    assert datetime.fromisoformat(late["deadline"]) == datetime(2026, 12, 23, 8, tzinfo=UTC)
     assert shift_info(start, {"end_time": None}, "UTC")["scheduled"] is None
     day = {"start_time": wall(8), "end_time": wall(17)}
     assert shift_info(start, day, "UTC")["scheduled"] == "2026-12-22T17:00:00+00:00"

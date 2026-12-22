@@ -230,6 +230,7 @@ async function readJSON(response) {
   if (!response.ok || !result || typeof result !== 'object') {
     const error = new Error(result?.error || 'Service unavailable. Please try again.');
     error.status = response.status;
+    if (result && typeof result === 'object') error.data = result;
     throw error;
   }
   return result;

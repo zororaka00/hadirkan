@@ -38,7 +38,7 @@ def test_upgrade_keeps_existing_workspaces_separate(empty_portal):
     client, conn = empty_portal
     assert seed(conn, "sample-password", "000001", "a" * 32)
     assert seed(conn, "other-password", None, None, slug="other", email="other@example.test")
-    migrate(conn, "down", 7)
+    migrate(conn, "down", 8)
     assert conn.execute("SELECT to_regclass('admin_branches')").fetchone()[0] is None
     assert conn.execute("SELECT count(*) FROM users WHERE role='ADMIN'").fetchone()[0] == 2
     from security.auth import session_cookie
@@ -70,12 +70,12 @@ def test_upgrade_keeps_existing_workspaces_separate(empty_portal):
     )
     assert created.status_code == 201
     with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove operations"):
-        migrate(conn, "down", 6)
+        migrate(conn, "down", 7)
     with conn.transaction(force_rollback=True):
         conn.execute("DELETE FROM audit_logs")
         with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove branch access"):
-            migrate(conn, "down", 7)
-        migrate(conn, "down", 6)
+            migrate(conn, "down", 8)
+        migrate(conn, "down", 7)
         assert conn.execute("SELECT count(*) FROM admin_branches").fetchone()[0] == 1
     assert len(client.get("/api/admin/branches", headers=headers).json()) == 2
     assert conn.execute("SELECT count(*) FROM admin_branches").fetchone()[0] == 1

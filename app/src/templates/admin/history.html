@@ -39,6 +39,7 @@
 {% if r.has_photo %}<button type="button" data-photo="{{ r.id }}" data-photo-name="{{ r.name }}" data-photo-meta="{{ stamp }} · {{ r.device }}">Selfie</button>
 {% else %}<small>{{ 'Manual' if r.manual_entry else ('Photo expired' if r.photo_expired else 'No selfie') }}</small>{% endif %}
 {% if r.in_progress or r.incomplete %}<button type="button" data-checkout="{{ r.id }}" data-active="{{ 'yes' if r.in_progress else 'no' }}" data-summary="{{ r.name }} · {{ r.device }} · Checked in {{ stamp }} · {{ user.timezone }}" data-start="{{ r.recorded_at.strftime('%Y-%m-%dT%H:%M') }}">{{ 'Help Clock Out' if r.in_progress else 'Add Clock Out' }}</button>{% endif %}
+{% if is_owner and r.type == 'CHECK_IN' %}<button type="button" class="danger" data-void="{{ r.id }}" data-void-summary="{{ r.name }} · {{ stamp }}">Void Shift</button>{% endif %}
 </div></td></tr>
 {% else %}<tr><td class="empty-cell" colspan="5">No matching attendance.</td></tr>{% endfor %}
 </tbody></table></div>

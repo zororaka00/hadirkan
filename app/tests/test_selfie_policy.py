@@ -150,6 +150,7 @@ def test_optional_selfie_off_skips_camera_storage_and_sends_text_telegram(portal
     assert "confirm your shift" in login_html
     assert 'data-selfie-required="false"' in login_html
 
+    conn.execute("UPDATE users SET shift_id=NULL WHERE role='EMPLOYEE'")
     employee = login(c, EMP)
     assert 'data-selfie-required="false"' in employee.attendance.text
     assert "<video" not in employee.attendance.text
@@ -208,7 +209,7 @@ def test_optional_selfie_off_skips_camera_storage_and_sends_text_telegram(portal
     ).fetchone() == (0,)
 
     with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove optional selfie"):
-        migrate(conn, "down", 2)
+        migrate(conn, "down", 3)
 
 
 def test_selfie_policy_enabled_and_concurrent_switch(portal, monkeypatch):
@@ -232,6 +233,7 @@ def test_selfie_policy_enabled_and_concurrent_switch(portal, monkeypatch):
     assert "take a quick selfie" in login_html
     assert 'data-selfie-required="true"' in login_html
 
+    conn.execute("UPDATE users SET shift_id=NULL WHERE role='EMPLOYEE'")
     employee_on = login(c, EMP)
     assert 'data-selfie-required="true"' in employee_on.attendance.text
     assert "<video" in employee_on.attendance.text

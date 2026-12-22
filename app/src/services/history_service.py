@@ -1,11 +1,18 @@
 """Branch local dates, with pairing done before filtering or pagination."""
 
+import asyncio
+import logging
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from psycopg import errors
+
+import db
 from db import many, one
 from security.dependencies import Problem, field, uid
 from services.admin_service import audit
+from services.attendance_service import attendance_day
+from services.storage_service import backend
 
 
 async def search(conn, user, params):
@@ -107,9 +114,9 @@ async def correct(conn, user, check_in, data):
     org = user["organization_id"]
     original = await one(
         conn,
-        """SELECT a.user_id,a.recorded_at,a.device_id FROM attendances a
-        JOIN users u ON u.id=a.user_id WHERE a.id=%s AND a.organization_id=%s
-        AND a.type='CHECK_IN' FOR UPDATE OF u""",
+        """SELECT a.user_id,a.recorded_at,a.device_id,a.attendance_date,s.start_time,s.end_time
+        FROM attendances a JOIN users u ON u.id=a.user_id LEFT JOIN shifts s ON s.id=u.shift_id
+        WHERE a.id=%s AND a.organization_id=%s AND a.type='CHECK_IN' FOR UPDATE OF u""",
         (check_in, org),
     )
     if not original:
@@ -133,12 +140,94 @@ async def correct(conn, user, check_in, data):
         )
     ):
         raise Problem(409, "This shift is closed or the time overlaps the next shift.")
-    row = await one(
-        conn,
-        """INSERT INTO attendances(organization_id,user_id,device_id,type,
-        recorded_at,manual_entry,manual_reason,recorded_by,corrected_check_in)
-        VALUES(%s,%s,%s,'CHECK_OUT',%s,true,%s,%s,%s) RETURNING id,manual_entry""",
-        (org, original["user_id"], original["device_id"], stamp, reason, user["id"], check_in),
-    )
+    att_date = original["attendance_date"]
+    if att_date is None:
+        candidate_day = attendance_day(start.astimezone(ZoneInfo(user["timezone"])), original)
+        conflict = await one(
+            conn,
+            "SELECT 1 FROM attendances WHERE user_id=%s AND attendance_date=%s AND type='CHECK_OUT'",
+            (original["user_id"], candidate_day),
+        )
+        if not conflict:
+            att_date = candidate_day
+    try:
+        row = await one(
+            conn,
+            """INSERT INTO attendances(organization_id,user_id,device_id,type,
+            recorded_at,attendance_date,manual_entry,manual_reason,recorded_by,corrected_check_in)
+            VALUES(%s,%s,%s,'CHECK_OUT',%s,%s,true,%s,%s,%s) RETURNING id,manual_entry""",
+            (
+                org,
+                original["user_id"],
+                original["device_id"],
+                stamp,
+                att_date,
+                reason,
+                user["id"],
+                check_in,
+            ),
+        )
+    except errors.UniqueViolation as exc:
+        raise Problem(409, "This shift is closed or already has a clock out for this day.") from exc
     await audit(conn, user, "attendance.manual_checkout", row["id"])
     return row
+
+
+async def void_shift(user, check_in):
+    org = user["organization_id"]
+    photos = []
+    async with db.pool.connection() as conn, conn.transaction():
+        if not await one(
+            conn,
+            "SELECT id FROM organizations WHERE id=%s AND archived_at IS NULL FOR SHARE",
+            (org,),
+        ):
+            raise Problem(404, "Branch not found.")
+        original = await one(
+            conn,
+            """SELECT a.id,a.user_id,a.recorded_at,a.selfie_storage,a.selfie_key
+            FROM attendances a JOIN users u ON u.id=a.user_id
+            WHERE a.id=%s AND a.organization_id=%s AND a.type='CHECK_IN' FOR UPDATE OF u""",
+            (check_in, org),
+        )
+        if not original:
+            raise Problem(404, "Clock in not found.")
+        checkout = await one(
+            conn,
+            """SELECT id,selfie_storage,selfie_key FROM attendances
+            WHERE organization_id=%s AND user_id=%s AND type='CHECK_OUT'
+              AND (corrected_check_in=%s
+                   OR (corrected_check_in IS NULL
+                       AND recorded_at>%s
+                       AND recorded_at<=%s+interval '16 hours'
+                       AND NOT EXISTS (
+                           SELECT 1 FROM attendances mid
+                           WHERE mid.user_id=%s AND mid.recorded_at>%s
+                             AND mid.recorded_at<attendances.recorded_at
+                       )))
+            ORDER BY recorded_at,id LIMIT 1""",
+            (
+                org,
+                original["user_id"],
+                check_in,
+                original["recorded_at"],
+                original["recorded_at"],
+                original["user_id"],
+                original["recorded_at"],
+            ),
+        )
+        if checkout:
+            await conn.execute("DELETE FROM attendances WHERE id=%s", (checkout["id"],))
+            if checkout["selfie_key"]:
+                photos.append((checkout["selfie_storage"], checkout["selfie_key"]))
+        await conn.execute("DELETE FROM attendances WHERE id=%s", (check_in,))
+        if original["selfie_key"]:
+            photos.append((original["selfie_storage"], original["selfie_key"]))
+        await audit(conn, user, "attendance.void", check_in)
+    for driver, key in photos:
+        try:
+            store = await asyncio.to_thread(backend, driver)
+            await store.delete(key)
+        except Exception:
+            logging.getLogger(__name__).warning("Could not delete voided selfie %s", key)
+    return {"ok": True, "removed": 2 if checkout else 1}

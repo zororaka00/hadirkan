@@ -154,11 +154,11 @@ def test_passkey_attendance_and_repeat_scan(staff):
         1,
     )
     with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove optional selfie"):
-        migrate(conn, "down", 2)
+        migrate(conn, "down", 3)
     with conn.transaction(force_rollback=True):
         conn.execute("DELETE FROM attendances")
         with pytest.raises(psycopg.errors.RaiseException, match="Cannot remove passkeys"):
-            migrate(conn, "down", 3)
+            migrate(conn, "down", 4)
 
 
 def test_enrollment_requires_pin_and_live_ticket(staff):

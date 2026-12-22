@@ -18,7 +18,14 @@ from security.dependencies import Problem, endpoint, redirect
 from security.scans import RESCAN, exchange, require_scan, same_branch
 from security.totp import token_for_window
 from services.admin_service import accounts
-from services.attendance_service import active_check_in, history, shift_info
+from services.attendance_service import (
+    active_check_in,
+    attendance_day,
+    daily_check_in,
+    history,
+    shift_info,
+    user_shift,
+)
 from services.branch_service import branches
 from services.history_service import search
 from services.report_service import month_for, monthly
@@ -129,7 +136,12 @@ async def attendance(request, conn, user, data):
     if not same_branch(user, ticket) or user["id"] != ticket["employee_id"]:
         raise Problem(403, RESCAN)
     now = datetime.now(UTC)
-    active = await active_check_in(conn, user["id"], now)
+    active = await active_check_in(conn, user["id"], now, user["timezone"])
+    done_entry = None
+    if not active:
+        shift_row = await user_shift(conn, user["id"], user["organization_id"])
+        today_day = attendance_day(now.astimezone(ZoneInfo(user["timezone"])), shift_row)
+        done_entry = await daily_check_in(conn, user["id"], today_day, user["timezone"], shift_row)
     opened = await one(
         conn,
         """UPDATE counter_scans SET opened=true,expected_check_in=%s
@@ -138,17 +150,29 @@ async def attendance(request, conn, user, data):
     )
     if not opened:
         raise Problem(403, RESCAN)
+    action = "CHECK_OUT" if active else "DONE" if done_entry else "CHECK_IN"
     return render(
         "employee/attendance.html",
         user=user,
         title="Attendance",
-        action="CHECK_OUT" if active else "CHECK_IN",
+        action=action,
+        done_entry=done_entry,
         scan=ticket["nonce"],
-        token=token_for_window(ticket["secret_key"], ticket["token_window"]),
+        token="" if done_entry else token_for_window(ticket["secret_key"], ticket["token_window"]),
         selfie_required=ticket["selfie_required"],
         expires=ticket["expires_at"].isoformat(),
         now=now.isoformat(),
-        shift=shift_info(active["recorded_at"], active, user["timezone"]) if active else None,
+        shift=(
+            shift_info(
+                active["recorded_at"],
+                active,
+                user["timezone"],
+                scheduled_end_at=active["scheduled_end_at"],
+                allow_fallback=active["attendance_date"] is None,
+            )
+            if active
+            else None
+        ),
         check_in=active["id"] if active else None,
         rows=(await history(conn, user))[:10],
     )

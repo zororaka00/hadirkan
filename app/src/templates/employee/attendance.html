@@ -5,17 +5,34 @@
 <main class="phone" id="attendance" data-branch-name="{{ user.branch_name }}" data-timezone="{{ user.timezone }}"
     data-now="{{ now }}" data-session-expires="{{ user.session_expires_at.isoformat() }}"
     data-expires="{{ expires }}" data-scan="{{ scan }}" data-token="{{ token }}"
-    data-selfie-required="{{ 'true' if selfie_required else 'false' }}">
+    data-selfie-required="{{ 'true' if selfie_required else 'false' }}"
+    data-done="{{ 'true' if action=='DONE' else 'false' }}">
     <header class="att-head">{{ logo('#attendance', 'light') }}<button type="button" class="att-logout" data-logout>Sign Out</button>
     </header>
     <section class="att-hero">
         <div class="att-hero-top">
             <p class="eyebrow">{{ user.branch_name }}</p>
+            {% if action == 'DONE' %}
+            <span id="next" class="pill {{ 'ok' if done_entry and done_entry.checkout_at else '' }}">{{ 'Done Today' if done_entry and done_entry.checkout_at else 'Missed Clock Out' }}</span>
+            {% else %}
             <span id="next" class="pill {{ 'ok' if action=='CHECK_IN' else '' }}">{{ 'Next: Clock In' if action=='CHECK_IN' else 'Next: Clock Out' }}</span>
+            {% endif %}
         </div>
         <h2>Hello, {{ user.name }}</h2>
         <p class="session-info">Session ends in <strong id="session-time" role="timer"></strong> · {{ employee_session_minutes }} minutes from sign in</p>
     </section>
+    {% if action == 'DONE' %}
+    <section class="panel {{ 'success' if done_entry and done_entry.checkout_at else '' }}" id="complete" role="status">
+        {% if done_entry and done_entry.checkout_at %}
+        <h2>✓ Attendance complete</h2>
+        <p class="my-3">You already clocked in and out for today.</p>
+        <p class="sub">Check In {{ done_entry.recorded_at.strftime('%H:%M') }} · Check Out {{ done_entry.checkout_at.strftime('%H:%M') }}</p>
+        {% else %}
+        <h3>Clock in already recorded</h3>
+        <p class="my-3">You already clocked in today and the 16 hour clock out window has closed. Ask your manager to record your clock out.</p>
+        {% endif %}
+    </section>
+    {% endif %}
     <section id="shift" class="shift" hidden data-check-in="{{ check_in or '' }}"
         data-scheduled="{{ shift.scheduled or '' }}" data-deadline="{{ shift.deadline or '' }}">
         <div class="shift-top">

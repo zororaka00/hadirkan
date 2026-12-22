@@ -24,7 +24,7 @@ async def monthly(conn, user, month):
     return await many(
         conn,
         """WITH ordered AS (
-        SELECT user_id,recorded_at,type,is_late,late_minutes,
+        SELECT user_id,recorded_at,attendance_date,type,is_late,late_minutes,
         lead(type) OVER seq AS next_type,lead(recorded_at) OVER seq AS checkout
         FROM attendances WHERE organization_id=%s AND recorded_at>=%s
         AND recorded_at < %s::timestamptz + interval '16 hours'
@@ -34,7 +34,7 @@ async def monthly(conn, user, month):
         count(a.user_id) FILTER (WHERE a.recorded_at+interval '16 hours'<now()
             AND (a.next_type IS DISTINCT FROM 'CHECK_OUT'
               OR a.checkout-a.recorded_at>interval '16 hours')) AS incomplete_shifts,
-        count(distinct (a.recorded_at AT TIME ZONE %s)::date) AS attendance_days,
+        count(distinct coalesce(a.attendance_date, (a.recorded_at AT TIME ZONE %s)::date)) AS attendance_days,
         count(*) FILTER (WHERE a.is_late) AS late_count,coalesce(sum(a.late_minutes),0) AS late_minutes,
         round(coalesce(sum(EXTRACT(EPOCH FROM a.checkout-a.recorded_at))
           FILTER (WHERE next_type='CHECK_OUT' AND a.checkout-a.recorded_at<=interval '16 hours'),0)/3600,2)::float8 AS worked_hours

@@ -3,7 +3,8 @@
   const data = find('#attendance').dataset;
   const {branchName, timezone, scan: nonce, now, expires} = data;
   const selfieRequired = data.selfieRequired === 'true';
-  let token = data.token;
+  let completedToday = data.done === 'true';
+  let token = completedToday ? '' : data.token;
   delete data.scan;
   delete data.token;
   let serverNow = serverClock(now);
@@ -22,16 +23,27 @@
   const shortClock = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone, month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
   });
-  let generation = 0, saving = false;
+  let generation = 0, saving = false, waitingForShiftEnd = false;
   const shift = find('#shift');
   let checkIn = shift.dataset.checkIn;
   let scheduled = Date.parse(shift.dataset.scheduled);
   let deadline = Date.parse(shift.dataset.deadline);
   let checking = false;
-  function setNext(out) {
+  function setNext(state) {
     const next = find('#next');
-    next.textContent = out ? 'Next: Clock Out' : 'Next: Clock In';
-    next.className = out ? 'pill' : 'pill ok';
+    if (state === 'done') {
+      next.textContent = 'Done Today';
+      next.className = 'pill ok';
+    } else if (state === 'out') {
+      next.textContent = 'Next: Clock Out';
+      next.className = 'pill';
+    } else {
+      next.textContent = 'Next: Clock In';
+      next.className = 'pill ok';
+    }
+  }
+  function earlyCheckout(time = serverNow()) {
+    return Boolean(checkIn && Number.isFinite(scheduled) && time < scheduled);
   }
   function countdown(ms) {
     const seconds = Math.max(0, Math.ceil(ms / 1000));
@@ -44,6 +56,7 @@
     clearInterval(tickTimer);
     clearInterval(statusTimer);
     stop();
+    waitingForShiftEnd = false;
     checkIn = token = '';
     snap.disabled = true;
     find('#attendance').remove();
@@ -57,12 +70,15 @@
   }
   function tick() {
     const time = serverNow();
-    if (!sessionActive(time)) return;
+    if (!sessionActive(time)) return false;
     sessionTime.textContent = countdown(sessionEnd - time).slice(3);
     sessionTime.dataset.soon = String(sessionEnd - time <= 60000);
     if (token && !saving) {
-      if (time >= expiry) scan('Scan expired. Scan the counter QR again.');
-      else {
+      if (time >= expiry) {
+        scan(earlyCheckout(time)
+          ? 'Scan expired. Scan the counter QR again after your shift ends.'
+          : 'Scan expired. Scan the counter QR again.');
+      } else {
         const left = Math.ceil((expiry - time) / 1000);
         const text = left >= 60
           ? Math.floor(left / 60) + 'm ' + String(left % 60).padStart(2, '0') + 's'
@@ -70,10 +86,11 @@
         find('#scan-expiry').textContent = 'Scan expires in ' + text;
       }
     }
-    if (!checkIn) return;
+    if (!checkIn) return false;
     const hasSchedule = Number.isFinite(scheduled);
+    const early = hasSchedule && time < scheduled;
     const due = hasSchedule && time >= scheduled;
-    const useSchedule = hasSchedule && scheduled <= deadline && !due;
+    const useSchedule = hasSchedule && early;
     shift.hidden = false;
     shift.dataset.due = String(due || time >= deadline);
     find('#shift-target').textContent = hasSchedule ? 'Scheduled end · ' + shortClock.format(scheduled) : 'No shift schedule assigned';
@@ -83,16 +100,23 @@
     const action = token
       ? (selfieRequired ? 'Take a selfie and tap Clock Out Now.' : 'Tap Clock Out Now.')
       : 'Scan the counter QR again when you leave.';
-    find('#shift-note').textContent = due ? 'Your shift has ended. Clock out now or ask your manager for help.' :
-      action + (useSchedule ? ' You can clock out early.' : '');
+    find('#shift-note').textContent = early
+      ? 'Clock out opens when your shift ends. Ask your manager if you need to leave early.'
+      : due
+        ? 'Your shift has ended. Clock out now or ask your manager for help.'
+        : action;
     if (time >= deadline) {
       find('#shift-label').textContent = 'Clock out window closed';
       find('#shift-note').textContent = 'Ask your manager to record your actual leaving time.';
-      if (token && !saving) scan('Your 16 hour window has closed. A new scan starts a new shift.');
+      if (token && !saving) scan('Your 16 hour window has closed. Ask your manager to record your clock out.');
       find('#next').textContent = 'Missed Clock Out';
       // Allow a final status update if a manager closed the shift while the tab slept.
       if (time > deadline + 60000) checkIn = '';
+    } else if (waitingForShiftEnd && !early && token && !saving && !document.hidden) {
+      start();
+      return true;
     }
+    return false;
   }
   async function refreshShift() {
     if (checking || !checkIn || document.hidden || saving || !sessionActive()) return;
@@ -103,9 +127,13 @@
         {cache:'no-store'}, readJSON);
       if (id !== checkIn || saving || !sessionActive()) return;
       serverNow = serverClock(status.server_now);
+      if ('scheduled' in status) scheduled = Date.parse(status.scheduled || '');
+      if (status.deadline) deadline = Date.parse(status.deadline);
       if (status.checkout) {
         checkIn = '';
-        setNext(false);
+        waitingForShiftEnd = false;
+        completedToday = Boolean(status.completed_today);
+        setNext(completedToday ? 'done' : 'in');
         shift.hidden = true;
         if (token) { stop(); token = ''; find('#capture').hidden = true; }
         find('#rescan').hidden = true;
@@ -117,6 +145,14 @@
       tick();
     } catch (error) {
       if (error.status === 401) endSession();
+      else if (error.status === 404) {
+        checkIn = '';
+        waitingForShiftEnd = false;
+        completedToday = false;
+        setNext('in');
+        shift.hidden = true;
+        scan('This shift was removed by a manager. Scan the counter QR again if needed.');
+      }
     } finally { checking = false; }
   }
   function addActivity(label, stamp) {
@@ -140,14 +176,24 @@
   }
   function scan(message) {
     stop();
+    waitingForShiftEnd = false;
     token = '';
     find('#capture').hidden = true;
     find('#rescan').hidden = false;
     if (message) find('#scan-text').textContent = message;
   }
   async function start() {
-    if (!sessionActive()) return;
+    if (!sessionActive() || completedToday) return;
     if (!/^[0-9]{6}$/.test(token)) return scan();
+    if (earlyCheckout()) {
+      waitingForShiftEnd = true;
+      stop();
+      find('#rescan').hidden = true;
+      find('#capture').hidden = true;
+      snap.disabled = true;
+      return;
+    }
+    waitingForShiftEnd = false;
     find('#rescan').hidden = true;
     find('#capture').hidden = false;
     if (!selfieRequired) {
@@ -205,7 +251,7 @@
     throw new Error('Could not compress this frame. Try again.');
   }
   snap.onclick = async () => {
-    if (saving || !token || !sessionActive()) return;
+    if (saving || !token || !sessionActive() || earlyCheckout()) return;
     if (serverNow() >= expiry) return scan('Scan expired. Scan the counter QR again.');
     saving = snap.disabled = true;
     hint.textContent = 'Saving your attendance…';
@@ -215,6 +261,7 @@
         : {scan: nonce, token};
       const row = await send('/api/attendance/submit', 'POST', payload);
       if (!sessionActive()) return;
+      waitingForShiftEnd = false;
       token = '';
       stop();
       const label = row.type === 'CHECK_IN' ? 'Clocked in' : 'Clocked out';
@@ -227,7 +274,8 @@
       find('#success p').textContent = row.device + ' · ' + date;
       addActivity(rowLabel, stamp);
       serverNow = serverClock(row.server_now);
-      setNext(row.type === 'CHECK_IN');
+      completedToday = Boolean(row.completed_today);
+      setNext(row.type === 'CHECK_IN' ? 'out' : completedToday ? 'done' : 'in');
       checkIn = row.shift ? row.id : '';
       shift.hidden = !checkIn;
       if (row.shift) {
@@ -240,25 +288,39 @@
       if (error.status === 401) return endSession();
       if (!sessionActive()) return;
       if (typeof notice === 'function') notice(error.message, 'error');
+      if (error.status === 409 && error.data?.code === 'early_checkout') {
+        if (error.data.server_now) serverNow = serverClock(error.data.server_now);
+        if (error.data.scheduled) scheduled = Date.parse(error.data.scheduled);
+        waitingForShiftEnd = true;
+        stop();
+        find('#capture').hidden = true;
+        snap.disabled = true;
+        tick();
+        return;
+      }
       if ([400,403,409,429].includes(error.status)) return scan(error.message);
       hint.textContent = error.message;
       snap.disabled = false;
     } finally {
       saving = false;
-      if (token && !document.hidden && selfieRequired && !video?.srcObject) start();
+      if (token && !document.hidden && selfieRequired && !video?.srcObject && !earlyCheckout()) start();
     }
   };
   if (retry) retry.onclick = start;
   find('#done').onclick = () => {
     find('#success').hidden = true;
-    if (!checkIn) scan('Scan the counter QR at the start of your next shift.');
+    if (!checkIn) {
+      scan(completedToday
+        ? 'Attendance completed for today. Scan again on your next workday.'
+        : 'Scan the counter QR at the start of your next shift.');
+    }
   };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stop();
     else {
-      tick();
+      const started = tick();
       refreshShift();
-      if (token && !saving) start();
+      if (!started && token && !saving) start();
     }
   });
   const tickTimer = setInterval(tick, 1000);

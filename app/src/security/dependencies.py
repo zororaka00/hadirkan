@@ -21,8 +21,9 @@ log = logging.getLogger(__name__)
 
 
 class Problem(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, **extra):
         self.status = status
+        self.extra = extra
         super().__init__(message)
 
 
@@ -126,9 +127,9 @@ def phone(data):
     return field({"phone": re.sub(r"[\s-]+", "", raw)}, "phone", 32, r"\+?[0-9]{3,31}")
 
 
-def error_response(page, status, message, request_id):
+def error_response(page, status, message, request_id, extra=None):
     if not page:
-        return reply({"error": message}, status)
+        return reply({"error": message, **(extra or {})}, status)
     html = f"""<!doctype html><html lang="en"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Hadirkan | {status}</title><link rel="icon" type="image/png" href="/static/img/favicon.png"><link rel="icon" type="image/svg+xml" href="/static/img/favicon.svg"><link rel="stylesheet" href="/static/css/app.css">
@@ -207,7 +208,7 @@ def endpoint(role=None, page=False, *, detached=False, prepare=None, branch_lock
                     request_id,
                 )
             except Problem as exc:
-                result = error_response(page, exc.status, str(exc), request_id)
+                result = error_response(page, exc.status, str(exc), request_id, exc.extra)
             except (psycopg.errors.ForeignKeyViolation, psycopg.errors.UniqueViolation):
                 result = error_response(
                     page,
